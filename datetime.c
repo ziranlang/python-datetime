@@ -1,4 +1,20 @@
 #include "py_common.h"
+#include <zx.h>
+
+static Value tz_fromutc(Value self, Value args);
+static Value zone_dst(Value self, Value args);
+static Value civil_timezone(Value ctx, Value args);
+static Value get_zone_info(Value ctx, Value args);
+static Value dt_timetz(Value self, Value args);
+static Value time_parse(Value ctx, Value args);
+static Value time_replace(Value self, Value args);
+static Value dt_astimezone(Value self, Value args);
+static Value civil_ctime(Value self, Value args);
+static Value tuple_of(Value self, int utc);
+static Value civil_tuple(Value self, Value args);
+static Value utc_tuple(Value self, Value args);
+static Value from_week(Value dt, Value args);
+static Value dt_ordinal(Value ctx, Value args);
 
 #define DT_MINYEAR 1
 #define DT_MAXYEAR 9999
@@ -85,6 +101,7 @@ static long long floor_div(long long a, long long b) {
 /* ---- timedelta ---- */
 
 static zx_value make_timedelta_us(long long total_us);
+static Value make_delta(long long days, long long secs, long long us);
 
 static long long td_total_us(zx_value td) {
   double d = zxv_as_number(zxv_get(td, zxv_string("days")));
@@ -95,7 +112,9 @@ static long long td_total_us(zx_value td) {
 
 static zx_value td_total_seconds(zx_value self, zx_value args) {
   (void)args;
-  return zxv_number((double)td_total_us(self) / 1000000.0);
+  return zx(zx_number(zx_get(self, "days")) * 86400 +
+            zx_number(zx_get(self, "seconds")) +
+            zx_number(zx_get(self, "microseconds")) / 1000000.0);
 }
 
 static zx_value td_add(zx_value self, zx_value args) {
@@ -254,6 +273,10 @@ static zx_value make_timedelta_us(long long total_us) {
   long long us = total_us - total_secs * 1000000LL;
   long long days = floor_div(total_secs, 86400LL);
   long long secs = total_secs - days * 86400LL;
+  return make_delta(days, secs, us);
+}
+
+static Value make_delta(long long days, long long secs, long long us) {
   zx_value obj =
       zxv_record("_td", zxv_boolean(1), "days", zxv_number((double)days), "seconds",
                  zxv_number((double)secs), "microseconds", zxv_number((double)us));
@@ -322,6 +345,8 @@ static zx_value make_timezone(zx_value offset, zx_value name_val) {
   }
   zx_value obj =
       zxv_record("_tz", zxv_boolean(1), "_offset", offset, "_name", name_val);
+  zx_set(obj, "dst", zxv_bind(zone_dst, obj));
+  zx_set(obj, "fromutc", zxv_bind(tz_fromutc, obj));
   zxv_set(obj, zxv_string("utcoffset"), zxv_bind(tz_utcoffset, obj));
   zxv_set(obj, zxv_string("tzname"), zxv_bind(tz_tzname, obj));
   zxv_set(obj, zxv_string("__str__"), zxv_bind(tz_tzname, obj));
@@ -334,7 +359,16 @@ static zx_value timezone_ctor(zx_value ctx, zx_value args) {
   size_t n = py_split_args(args, &kw);
   zx_value offset = py_require_arg(args, n, 0, kw, "offset");
   zx_value name = py_arg(args, n, 1, kw, "name", zxv_null());
-  return make_timezone(offset, name);
+  if (!zx_truth(zx_get(offset, "_td"))) {
+    py_throw("TypeError", "offset must be a timedelta");
+  }
+  double seconds = zx_number(td_total_seconds(offset, zx_array()));
+  if (seconds <= -86400 || seconds >= 86400) {
+    py_throw("ValueError", "offset must be strictly between -24h and 24h");
+  }
+  Value zone = make_timezone(offset, name);
+  zx_set(zone, "$type", ctx);
+  return zone;
 }
 
 /* ---- date & datetime formatting ---- */
@@ -603,6 +637,8 @@ static zx_value make_date(int y, int m, int d) {
   check_date(y, m, d);
   zx_value obj = zxv_record("_date", zxv_boolean(1), "year", zxv_number(y), "month",
                             zxv_number(m), "day", zxv_number(d));
+  zx_set(obj, "ctime", zxv_bind(civil_ctime, obj));
+  zx_set(obj, "timetuple", zxv_bind(civil_tuple, obj));
   zxv_set(obj, zxv_string("isoformat"), zxv_bind(date_isoformat, obj));
   zxv_set(obj, zxv_string("toordinal"), zxv_bind(date_toordinal, obj));
   zxv_set(obj, zxv_string("weekday"), zxv_bind(date_weekday, obj));
@@ -684,6 +720,17 @@ static zx_value time_isoformat(zx_value self, zx_value args) {
   } else {
     snprintf(buf, sizeof(buf), "%02d:%02d:%02d", hh, mm, ss);
   }
+  Value zone = zx_get(self, "tzinfo");
+  if (!py_absent(zone)) {
+    long long offset = td_total_us(zx_get(zone, "_offset")) / 1000000LL;
+    char sign = offset < 0 ? '-' : '+';
+    if (offset < 0) {
+      offset = -offset;
+    }
+    size_t n = strlen(buf);
+    snprintf(buf + n, sizeof(buf) - n, "%c%02lld:%02lld", sign, offset / 3600,
+             (offset % 3600) / 60);
+  }
   return zxv_string(buf);
 }
 
@@ -706,9 +753,22 @@ static zx_value make_time(int hh, int mm, int ss, int us, zx_value tz) {
   zx_value obj = zxv_record("_time", zxv_boolean(1), "hour", zxv_number(hh), "minute",
                             zxv_number(mm), "second", zxv_number(ss), "microsecond",
                             zxv_number(us), "tzinfo", tz);
+  zx_set(obj, "fold", 0);
+  zx_set(obj, "utcoffset", zxv_bind(get_zone_info, zx_list(obj, "utcoffset")));
+  zx_set(obj, "tzname", zxv_bind(get_zone_info, zx_list(obj, "tzname")));
+  zx_set(obj, "dst", zxv_bind(get_zone_info, zx_list(obj, "dst")));
+  zx_set(obj, "replace", zxv_bind(time_replace, obj));
   zxv_set(obj, zxv_string("isoformat"), zxv_bind(time_isoformat, obj));
   zxv_set(obj, zxv_string("strftime"), zxv_bind(time_strftime, obj));
   zxv_set(obj, zxv_string("__str__"), zxv_bind(time_isoformat, obj));
+  return obj;
+}
+
+static Value with_fold(Value obj, Value fold) {
+  if (!zx_equal(fold, 0) && !zx_equal(fold, 1)) {
+    py_throw("ValueError", "fold must be either 0 or 1");
+  }
+  zx_set(obj, "fold", fold);
   return obj;
 }
 
@@ -721,7 +781,9 @@ static zx_value time_ctor(zx_value ctx, zx_value args) {
   int ss = (int)zxv_as_number(py_arg(args, n, 2, kw, "second", zxv_number(0)));
   int us = (int)zxv_as_number(py_arg(args, n, 3, kw, "microsecond", zxv_number(0)));
   zx_value tz = py_arg(args, n, 4, kw, "tzinfo", zxv_null());
-  return make_time(hh, mm, ss, us, tz);
+  Value obj = make_time(hh, mm, ss, us, tz);
+  Value fold = py_arg(args, n, 5, kw, "fold", zx(0));
+  return with_fold(obj, fold);
 }
 
 /* ---- datetime ---- */
@@ -798,11 +860,13 @@ static zx_value dt_date(zx_value self, zx_value args) {
 
 static zx_value dt_time(zx_value self, zx_value args) {
   (void)args;
-  return make_time((int)zxv_as_number(zxv_get(self, zxv_string("hour"))),
-                   (int)zxv_as_number(zxv_get(self, zxv_string("minute"))),
-                   (int)zxv_as_number(zxv_get(self, zxv_string("second"))),
-                   (int)zxv_as_number(zxv_get(self, zxv_string("microsecond"))),
-                   zxv_null());
+  return with_fold(
+      make_time((int)zxv_as_number(zxv_get(self, zxv_string("hour"))),
+                (int)zxv_as_number(zxv_get(self, zxv_string("minute"))),
+                (int)zxv_as_number(zxv_get(self, zxv_string("second"))),
+                (int)zxv_as_number(zxv_get(self, zxv_string("microsecond"))),
+                zxv_null()),
+      zx_get(self, "fold"));
 }
 
 static zx_value dt_timestamp(zx_value self, zx_value args) {
@@ -835,22 +899,24 @@ static zx_value dt_strftime(zx_value self, zx_value args) {
 static zx_value dt_replace(zx_value self, zx_value args) {
   zx_value kw;
   size_t n = py_split_args(args, &kw);
-  return make_datetime(
-      (int)zxv_as_number(
-          py_arg(args, n, 0, kw, "year", zxv_get(self, zxv_string("year")))),
-      (int)zxv_as_number(
-          py_arg(args, n, 1, kw, "month", zxv_get(self, zxv_string("month")))),
-      (int)zxv_as_number(
-          py_arg(args, n, 2, kw, "day", zxv_get(self, zxv_string("day")))),
-      (int)zxv_as_number(
-          py_arg(args, n, 3, kw, "hour", zxv_get(self, zxv_string("hour")))),
-      (int)zxv_as_number(
-          py_arg(args, n, 4, kw, "minute", zxv_get(self, zxv_string("minute")))),
-      (int)zxv_as_number(
-          py_arg(args, n, 5, kw, "second", zxv_get(self, zxv_string("second")))),
-      (int)zxv_as_number(py_arg(args, n, 6, kw, "microsecond",
-                                zxv_get(self, zxv_string("microsecond")))),
-      py_arg(args, n, 7, kw, "tzinfo", zxv_get(self, zxv_string("tzinfo"))));
+  return with_fold(
+      make_datetime(
+          (int)zxv_as_number(
+              py_arg(args, n, 0, kw, "year", zxv_get(self, zxv_string("year")))),
+          (int)zxv_as_number(
+              py_arg(args, n, 1, kw, "month", zxv_get(self, zxv_string("month")))),
+          (int)zxv_as_number(
+              py_arg(args, n, 2, kw, "day", zxv_get(self, zxv_string("day")))),
+          (int)zxv_as_number(
+              py_arg(args, n, 3, kw, "hour", zxv_get(self, zxv_string("hour")))),
+          (int)zxv_as_number(
+              py_arg(args, n, 4, kw, "minute", zxv_get(self, zxv_string("minute")))),
+          (int)zxv_as_number(
+              py_arg(args, n, 5, kw, "second", zxv_get(self, zxv_string("second")))),
+          (int)zxv_as_number(py_arg(args, n, 6, kw, "microsecond",
+                                    zxv_get(self, zxv_string("microsecond")))),
+          py_arg(args, n, 7, kw, "tzinfo", zxv_get(self, zxv_string("tzinfo")))),
+      py_arg(args, n, 8, kw, "fold", zx_get(self, "fold")));
 }
 
 static zx_value dt_add(zx_value self, zx_value args) {
@@ -930,6 +996,15 @@ static zx_value make_datetime(int y, int m, int d, int hh, int mm, int ss, int u
                  "month", zxv_number(m), "day", zxv_number(d), "hour", zxv_number(hh),
                  "minute", zxv_number(mm), "second", zxv_number(ss), "microsecond",
                  zxv_number(us), "tzinfo", tz);
+  zx_set(obj, "ctime", zxv_bind(civil_ctime, obj));
+  zx_set(obj, "timetuple", zxv_bind(civil_tuple, obj));
+  zx_set(obj, "fold", 0);
+  zx_set(obj, "utcoffset", zxv_bind(get_zone_info, zx_list(obj, "utcoffset")));
+  zx_set(obj, "tzname", zxv_bind(get_zone_info, zx_list(obj, "tzname")));
+  zx_set(obj, "dst", zxv_bind(get_zone_info, zx_list(obj, "dst")));
+  zx_set(obj, "timetz", zxv_bind(dt_timetz, obj));
+  zx_set(obj, "utctimetuple", zxv_bind(utc_tuple, obj));
+  zx_set(obj, "astimezone", zxv_bind(dt_astimezone, obj));
   zxv_set(obj, zxv_string("isoformat"), zxv_bind(dt_isoformat, obj));
   zxv_set(obj, zxv_string("date"), zxv_bind(dt_date, obj));
   zxv_set(obj, zxv_string("time"), zxv_bind(dt_time, obj));
@@ -965,7 +1040,9 @@ static zx_value dt_ctor(zx_value ctx, zx_value args) {
   int ss = (int)zxv_as_number(py_arg(args, n, 5, kw, "second", zxv_number(0)));
   int us = (int)zxv_as_number(py_arg(args, n, 6, kw, "microsecond", zxv_number(0)));
   zx_value tz = py_arg(args, n, 7, kw, "tzinfo", zxv_null());
-  return make_datetime(y, m, d, hh, mm, ss, us, tz);
+  Value obj = make_datetime(y, m, d, hh, mm, ss, us, tz);
+  Value fold = py_arg(args, n, 8, kw, "fold", zx(0));
+  return with_fold(obj, fold);
 }
 
 static zx_value dt_fromtimestamp(zx_value ctx, zx_value args) {
@@ -1047,13 +1124,15 @@ static zx_value dt_combine(zx_value ctx, zx_value args) {
   zx_value d = py_require_arg(args, n, 0, kw, "date");
   zx_value t = py_require_arg(args, n, 1, kw, "time");
   zx_value tz = py_arg(args, n, 2, kw, "tzinfo", zxv_get(t, zxv_string("tzinfo")));
-  return make_datetime((int)zxv_as_number(zxv_get(d, zxv_string("year"))),
-                       (int)zxv_as_number(zxv_get(d, zxv_string("month"))),
-                       (int)zxv_as_number(zxv_get(d, zxv_string("day"))),
-                       (int)zxv_as_number(zxv_get(t, zxv_string("hour"))),
-                       (int)zxv_as_number(zxv_get(t, zxv_string("minute"))),
-                       (int)zxv_as_number(zxv_get(t, zxv_string("second"))),
-                       (int)zxv_as_number(zxv_get(t, zxv_string("microsecond"))), tz);
+  return with_fold(
+      make_datetime((int)zxv_as_number(zxv_get(d, zxv_string("year"))),
+                    (int)zxv_as_number(zxv_get(d, zxv_string("month"))),
+                    (int)zxv_as_number(zxv_get(d, zxv_string("day"))),
+                    (int)zxv_as_number(zxv_get(t, zxv_string("hour"))),
+                    (int)zxv_as_number(zxv_get(t, zxv_string("minute"))),
+                    (int)zxv_as_number(zxv_get(t, zxv_string("second"))),
+                    (int)zxv_as_number(zxv_get(t, zxv_string("microsecond"))), tz),
+      zx_get(t, "fold"));
 }
 
 static zx_value dt_strptime(zx_value ctx, zx_value args) {
@@ -1119,9 +1198,157 @@ static zx_value dt_strptime(zx_value ctx, zx_value args) {
   return make_datetime(y, m, d, hh, mm, ss, us, zxv_null());
 }
 
+static Value tz_fromutc(Value self, Value args) {
+  Value t = zx_get(args, 0);
+  if (!zx_truth(zx_get(t, "_dt"))) {
+    py_throw("TypeError", "fromutc requires a datetime");
+  }
+  if (!zx_equal(zx_get(t, "tzinfo"), self)) {
+    py_throw("ValueError", "fromutc requires matching tzinfo");
+  }
+  return epoch_us_to_dt(dt_to_epoch_us(t) + td_total_us(zx_get(self, "_offset")), self);
+}
+
+static Value zone_dst(Value self, Value args) {
+  (void)args;
+  if (!zx_truth(zx_get(self, "_tz"))) {
+    py_throw("NotImplementedError", "tzinfo subclass must implement dst");
+  }
+  return zx_null();
+}
+
+static Value civil_timezone(Value ctx, Value args) {
+  (void)args;
+  Value obj = zx_props("$type", zx_get(ctx, "type"));
+  zx_set(obj, "dst", zxv_bind(zone_dst, obj));
+  return obj;
+}
+
+static Value get_zone_info(Value ctx, Value args) {
+  (void)args;
+  Value obj = zx_get(ctx, 0), zone = zx_get(obj, "tzinfo");
+  if (py_absent(zone)) {
+    return zx_null();
+  }
+  Value arg = zx_truth(zx_get(obj, "_dt")) ? obj : zx_null();
+  return zxv_call1(zxv_get(zone, zx_get(ctx, 1)), arg);
+}
+
+static Value dt_timetz(Value self, Value args) {
+  Value time = dt_time(self, args);
+  zx_set(time, "tzinfo", zx_get(self, "tzinfo"));
+  return time;
+}
+
+static Value time_parse(Value ctx, Value args) {
+  Value text = zx_get(args, 0);
+  if (zx_char_code(text, 0) == 'T') {
+    text = zx_method(text, "slice", 1);
+  }
+  Value parsed = dt_fromisoformat(ctx, zx_list(zx_join("1900-01-01T", text)));
+  return dt_timetz(parsed, zx_array());
+}
+
+static Value time_replace(Value self, Value args) {
+  Value kw;
+  size_t n = py_split_args(args, &kw);
+  Value t = make_time(
+      (int)zx_number(py_arg(args, n, 0, kw, "hour", zx_get(self, "hour"))),
+      (int)zx_number(py_arg(args, n, 1, kw, "minute", zx_get(self, "minute"))),
+      (int)zx_number(py_arg(args, n, 2, kw, "second", zx_get(self, "second"))),
+      (int)zx_number(
+          py_arg(args, n, 3, kw, "microsecond", zx_get(self, "microsecond"))),
+      py_arg(args, n, 4, kw, "tzinfo", zx_get(self, "tzinfo")));
+  return with_fold(t, py_arg(args, n, 5, kw, "fold", zx_get(self, "fold")));
+}
+
+static Value dt_astimezone(Value self, Value args) {
+  Value dest = zx_get(args, 0), src = zx_get(self, "tzinfo");
+  if (py_absent(dest)) {
+    dest = make_timezone(make_timedelta_us(0), zx("UTC"));
+  }
+  long long absolute = dt_to_epoch_us(self);
+  if (!py_absent(src)) {
+    absolute -= td_total_us(zx_get(src, "_offset"));
+  }
+  return epoch_us_to_dt(absolute + td_total_us(zx_get(dest, "_offset")), dest);
+}
+
+static Value civil_ctime(Value self, Value args) {
+  (void)args;
+  int y = (int)zx_number(zx_get(self, "year")),
+      m = (int)zx_number(zx_get(self, "month")),
+      d = (int)zx_number(zx_get(self, "day"));
+  int dt = zx_truth(zx_get(self, "_dt"));
+  char buf[64];
+  snprintf(buf, sizeof(buf), "%s %s %2d %02d:%02d:%02d %04d",
+           WEEKDAYS_ABBR[weekday_of(y, m, d)], MONTHS_ABBR[m], d,
+           dt ? (int)zx_number(zx_get(self, "hour")) : 0,
+           dt ? (int)zx_number(zx_get(self, "minute")) : 0,
+           dt ? (int)zx_number(zx_get(self, "second")) : 0, y);
+  return zx(buf);
+}
+
+static Value tuple_of(Value self, int utc) {
+  int dt = zx_truth(zx_get(self, "_dt"));
+  if (utc && !py_absent(zx_get(self, "tzinfo"))) {
+    self = dt_astimezone(self, zx_array());
+  }
+  int y = (int)zx_number(zx_get(self, "year")),
+      m = (int)zx_number(zx_get(self, "month")),
+      d = (int)zx_number(zx_get(self, "day"));
+  return py_tuple_from_array(
+      zx_list(y, m, d, dt ? zx_get(self, "hour") : zx(0),
+              dt ? zx_get(self, "minute") : zx(0), dt ? zx_get(self, "second") : zx(0),
+              weekday_of(y, m, d), days_before_month(y, m) + d, utc ? 0 : -1));
+}
+
+static Value civil_tuple(Value self, Value args) {
+  (void)args;
+  return tuple_of(self, 0);
+}
+
+static Value utc_tuple(Value self, Value args) {
+  (void)args;
+  return tuple_of(self, 1);
+}
+
+static Value from_week(Value dt, Value args) {
+  int year = (int)zx_number(zx_get(args, 0)), week = (int)zx_number(zx_get(args, 1)),
+      day = (int)zx_number(zx_get(args, 2));
+  check_date(year, 1, 4);
+  if (week < 1 || week > 53 || day < 1 || day > 7) {
+    py_throw("ValueError", "invalid ISO week date");
+  }
+  long long ord =
+      ymd_to_ord(year, 1, 4) - weekday_of(year, 1, 4) + (week - 1) * 7 + day - 1;
+  int y, m, d, iy, iw, id;
+  ord_to_ymd(ord, &y, &m, &d);
+  iso_calendar_of(y, m, d, &iy, &iw, &id);
+  if (iy != year) {
+    py_throw("ValueError", "invalid ISO week");
+  }
+  return zx_truth(dt) ? make_datetime(y, m, d, 0, 0, 0, 0, zx_null())
+                      : make_date(y, m, d);
+}
+
+static Value dt_ordinal(Value ctx, Value args) {
+  return dt_combine(
+      ctx, zx_list(date_fromordinal(ctx, args), make_time(0, 0, 0, 0, zx_null())));
+}
+
 static void zx_module_init(void) {
+  Value ctx = zx_object();
+  Value base = zxv_bind(civil_timezone, ctx);
+  zx_set(ctx, "type", base);
+  zx_set(base, "__name__", "tzinfo");
+  zxv_export("tzinfo", base, "any");
   zx_value utc = make_timezone(make_timedelta_us(0), zxv_string("UTC"));
-  zx_value tz_fn = zxv_bind(timezone_ctor, zxv_undefined());
+  zx_set(utc, "$type", base);
+  zx_value tz_fn = zxv_bind(timezone_ctor, base);
+  zx_set(tz_fn, "__base__", base);
+  zx_set(tz_fn, "min", make_timezone(make_timedelta_us(-86340000000LL), zx_null()));
+  zx_set(tz_fn, "max", make_timezone(make_timedelta_us(86340000000LL), zx_null()));
   zxv_set(tz_fn, zxv_string("utc"), utc);
 
   zx_value d_fn = zxv_bind(date_ctor, zxv_undefined());
@@ -1142,14 +1369,34 @@ static void zx_module_init(void) {
   zxv_set(dt_fn, zxv_string("combine"), zxv_bind(dt_combine, zxv_undefined()));
   zxv_set(dt_fn, zxv_string("strptime"), zxv_bind(dt_strptime, zxv_undefined()));
 
+  Value time_fn = zxv_bind(time_ctor, zx_undefined()),
+        delta_fn = zxv_bind(timedelta_ctor, zx_undefined());
+  zx_set(time_fn, "fromisoformat", zxv_bind(time_parse, zx_undefined()));
+  zx_set(dt_fn, "fromordinal", zxv_bind(dt_ordinal, zx_undefined()));
+  zx_set(dt_fn, "utcfromtimestamp", zxv_bind(dt_fromtimestamp, zx_undefined()));
+  zx_set(dt_fn, "utcnow", zxv_bind(dt_now, zx_undefined()));
+  zx_set(dt_fn, "fromisocalendar", zxv_bind(from_week, zx_bool(1)));
+  zx_set(d_fn, "fromisocalendar", zxv_bind(from_week, zx_bool(0)));
+  zx_set(d_fn, "min", make_date(1, 1, 1));
+  zx_set(d_fn, "max", make_date(9999, 12, 31));
+  zx_set(dt_fn, "min", make_datetime(1, 1, 1, 0, 0, 0, 0, zx_null()));
+  zx_set(dt_fn, "max", make_datetime(9999, 12, 31, 23, 59, 59, 999999, zx_null()));
+  zx_set(time_fn, "min", make_time(0, 0, 0, 0, zx_null()));
+  zx_set(time_fn, "max", make_time(23, 59, 59, 999999, zx_null()));
+  zx_set(delta_fn, "min", make_delta(-999999999, 0, 0));
+  zx_set(delta_fn, "max", make_delta(999999999, 86399, 999999));
+  zx_set(d_fn, "resolution", make_delta(1, 0, 0));
+  Value tick = make_delta(0, 0, 1);
+  zx_set(dt_fn, "resolution", tick);
+  zx_set(time_fn, "resolution", tick);
+  zx_set(delta_fn, "resolution", tick);
   zxv_export("MINYEAR", zxv_number(DT_MINYEAR), "number");
   zxv_export("MAXYEAR", zxv_number(DT_MAXYEAR), "number");
   zxv_export("UTC", utc, "any");
   zxv_export("timezone", tz_fn, "any");
-  zxv_export("timedelta", zxv_bind(timedelta_ctor, zxv_undefined()),
-             "(...args: any[]) => any");
+  zxv_export("timedelta", delta_fn, "any");
   zxv_export("date", d_fn, "any");
-  zxv_export("time", zxv_bind(time_ctor, zxv_undefined()), "(...args: any[]) => any");
+  zxv_export("time", time_fn, "any");
   zxv_export("datetime", dt_fn, "any");
   zxv_export("date_fromisoformat", zxv_bind(date_fromisoformat, zxv_undefined()),
              "(date_string: string) => any");
