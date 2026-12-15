@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "name": "ziran/python-datetime",
+  "license": "BSD-3-Clause",
+  "description": "Python interfaces for calendar, datetime.",
+  "dependencies": {
+    "ziran/python": "fdb2dcc7080e6e6177c0bc1f550f3ac6fb334f2d",
+    "ziran/time": "27933f668066a553760d05d3ed6e9b690916762c"
+  },
+  "entries": {
+    "calendar": {
+      "source": "calendar.c",
+      "kind": "library"
+    },
+    "datetime": {
+      "source": "datetime.c",
+      "kind": "library"
+    }
+  },
+  "assets": [
+    "LICENSE"
+  ]
+}

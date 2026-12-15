@@ -1,5 +1,5 @@
-#include "py_calendar.h"
-#include "py_common.h"
+#include "../time/gregorian.h"
+#include "../python/py_common.h"
 #include <zx.h>
 
 static int integer_arg(Value args, int index) {
@@ -18,7 +18,7 @@ static Value leap(Value mode, Value args) {
   }
   int y = integer_arg(args, 0);
   if (count == 1) {
-    return zx_bool(is_leap_year(y));
+    return zx_bool(ziran_is_leap_year(y));
   }
   double first = (double)y - 1, last = (double)integer_arg(args, 1) - 1;
   return zx(floor(last / 4) - floor(first / 4) - floor(last / 100) +
@@ -36,13 +36,13 @@ static Value calendar_month(Value mode, Value args) {
   }
   /* A Gregorian cycle is exactly 400 years, including its weekday pattern. */
   year = 2000 + year % 400;
-  int days = days_in_month(year, month), first = weekday_of(year, month, 1);
+  int days = ziran_days_in_month(year, month), first = ziran_weekday_of(year, month, 1);
   if (op == 0) {
     int day = integer_arg(args, 2);
     if (day < 1 || day > days) {
       py_throw("ValueError", "day is out of range for month");
     }
-    return zx(weekday_of(year, month, day));
+    return zx(ziran_weekday_of(year, month, day));
   }
   if (op == 1) {
     return py_tuple_from_array(zx_list(first, days));

@@ -1,4 +1,4 @@
-#include "py_common.h"
+#include "../python/py_common.h"
 #include <zx.h>
 
 static Value tz_fromutc(Value self, Value args);
@@ -19,46 +19,13 @@ static Value dt_ordinal(Value ctx, Value args);
 #define DT_MINYEAR 1
 #define DT_MAXYEAR 9999
 
-#include "py_calendar.h"
+#include "../time/gregorian.h"
 
-static void ord_to_ymd(long long n, int *y_out, int *m_out, int *d_out) {
+static void checked_ordinal(long long n, int *y_out, int *m_out, int *d_out) {
   if (n < 1 || n > 3652059LL) {
     py_throw("ValueError", "ordinal out of range");
   }
-  long long n0 = n - 1;
-  long long n400 = n0 / 146097LL;
-  n0 %= 146097LL;
-  long long n100 = n0 / 36524LL;
-  n0 %= 36524LL;
-  long long n4 = n0 / 1461LL;
-  n0 %= 1461LL;
-  long long n1 = n0 / 365LL;
-  n0 %= 365LL;
-  long long y = n400 * 400 + n100 * 100 + n4 * 4 + n1 + 1;
-  if (n1 == 4 || n100 == 4) {
-    *y_out = (int)(y - 1);
-    *m_out = 12;
-    *d_out = 31;
-    return;
-  }
-  int m = (int)((n0 + 50) >> 5);
-  if (m < 1) {
-    m = 1;
-  }
-  if (m > 12) {
-    m = 12;
-  }
-  long long prec = days_before_month((int)y, m);
-  if (prec > n0) {
-    m--;
-    prec = days_before_month((int)y, m);
-  } else if (m < 12 && days_before_month((int)y, m + 1) <= n0) {
-    m++;
-    prec = days_before_month((int)y, m);
-  }
-  *y_out = (int)y;
-  *m_out = m;
-  *d_out = (int)(n0 - prec + 1);
+  ziran_ord_to_ymd(n, y_out, m_out, d_out);
 }
 
 static void check_date(int y, int m, int d) {
@@ -68,7 +35,7 @@ static void check_date(int y, int m, int d) {
   if (m < 1 || m > 12) {
     py_throw("ValueError", "month must be in 1..12");
   }
-  int dim = days_in_month(y, m);
+  int dim = ziran_days_in_month(y, m);
   if (d < 1 || d > dim) {
     py_throw("ValueError", "day is out of range for month");
   }
@@ -385,16 +352,16 @@ static const char *const MONTHS_ABBR[] = {"",    "Jan", "Feb", "Mar", "Apr",
                                           "Oct", "Nov", "Dec"};
 
 static void iso_calendar_of(int y, int m, int d, int *iso_y, int *iso_w, int *iso_d) {
-  int wd = weekday_of(y, m, d); /* 0..6 */
+  int wd = ziran_weekday_of(y, m, d); /* 0..6 */
   *iso_d = wd + 1;
-  long long ord = ymd_to_ord(y, m, d);
+  long long ord = ziran_ymd_to_ord(y, m, d);
   /* Thursday of this ISO week determines ISO year. */
   long long thu = ord + (3 - wd);
   int ty, tm, td;
-  ord_to_ymd(thu, &ty, &tm, &td);
+  checked_ordinal(thu, &ty, &tm, &td);
   *iso_y = ty;
-  long long jan4 = ymd_to_ord(ty, 1, 4);
-  int jan4_wd = weekday_of(ty, 1, 4);
+  long long jan4 = ziran_ymd_to_ord(ty, 1, 4);
+  int jan4_wd = ziran_weekday_of(ty, 1, 4);
   long long week1_mon = jan4 - jan4_wd;
   *iso_w = (int)((ord - week1_mon) / 7 + 1);
 }
@@ -403,8 +370,8 @@ static zx_value format_strftime(const char *fmt, size_t flen, int y, int m, int 
                                 int hh, int mm, int ss, int us) {
   char *out = (char *)malloc(flen * 16 + 64);
   size_t pos = 0;
-  int wd = weekday_of(y, m, d);
-  int yday = (int)(ymd_to_ord(y, m, d) - ymd_to_ord(y, 1, 1) + 1);
+  int wd = ziran_weekday_of(y, m, d);
+  int yday = (int)(ziran_ymd_to_ord(y, m, d) - ziran_ymd_to_ord(y, 1, 1) + 1);
   int iy, iw, id;
   iso_calendar_of(y, m, d, &iy, &iw, &id);
   for (size_t i = 0; i < flen; i++) {
@@ -490,17 +457,17 @@ static zx_value date_isoformat(zx_value self, zx_value args) {
 static zx_value date_toordinal(zx_value self, zx_value args) {
   (void)args;
   return zxv_number(
-      (double)ymd_to_ord((int)zxv_as_number(zxv_get(self, zxv_string("year"))),
-                         (int)zxv_as_number(zxv_get(self, zxv_string("month"))),
-                         (int)zxv_as_number(zxv_get(self, zxv_string("day")))));
+      (double)ziran_ymd_to_ord((int)zxv_as_number(zxv_get(self, zxv_string("year"))),
+                               (int)zxv_as_number(zxv_get(self, zxv_string("month"))),
+                               (int)zxv_as_number(zxv_get(self, zxv_string("day")))));
 }
 
 static zx_value date_weekday(zx_value self, zx_value args) {
   (void)args;
   return zxv_number(
-      (double)weekday_of((int)zxv_as_number(zxv_get(self, zxv_string("year"))),
-                         (int)zxv_as_number(zxv_get(self, zxv_string("month"))),
-                         (int)zxv_as_number(zxv_get(self, zxv_string("day")))));
+      (double)ziran_weekday_of((int)zxv_as_number(zxv_get(self, zxv_string("year"))),
+                               (int)zxv_as_number(zxv_get(self, zxv_string("month"))),
+                               (int)zxv_as_number(zxv_get(self, zxv_string("day")))));
 }
 
 static zx_value date_isoweekday(zx_value self, zx_value args) {
@@ -549,7 +516,7 @@ static zx_value date_add(zx_value self, zx_value args) {
   long long ord = (long long)zxv_as_number(date_toordinal(self, zxv_array())) +
                   (long long)zxv_as_number(zxv_get(other, zxv_string("days")));
   int y, m, d;
-  ord_to_ymd(ord, &y, &m, &d);
+  checked_ordinal(ord, &y, &m, &d);
   return make_date(y, m, d);
 }
 
@@ -559,7 +526,7 @@ static zx_value date_sub(zx_value self, zx_value args) {
     long long ord = (long long)zxv_as_number(date_toordinal(self, zxv_array())) -
                     (long long)zxv_as_number(zxv_get(other, zxv_string("days")));
     int y, m, d;
-    ord_to_ymd(ord, &y, &m, &d);
+    checked_ordinal(ord, &y, &m, &d);
     return make_date(y, m, d);
   }
   if (!py_absent(zxv_get(other, zxv_string("_date")))) {
@@ -575,12 +542,12 @@ static int date_cmp_val(zx_value a, zx_value b, int mode) {
       !py_absent(zxv_get(b, zxv_string("_dt")))) {
     return mode == 1;
   }
-  long long oa = ymd_to_ord((int)zxv_as_number(zxv_get(a, zxv_string("year"))),
-                            (int)zxv_as_number(zxv_get(a, zxv_string("month"))),
-                            (int)zxv_as_number(zxv_get(a, zxv_string("day"))));
-  long long ob = ymd_to_ord((int)zxv_as_number(zxv_get(b, zxv_string("year"))),
-                            (int)zxv_as_number(zxv_get(b, zxv_string("month"))),
-                            (int)zxv_as_number(zxv_get(b, zxv_string("day"))));
+  long long oa = ziran_ymd_to_ord((int)zxv_as_number(zxv_get(a, zxv_string("year"))),
+                                  (int)zxv_as_number(zxv_get(a, zxv_string("month"))),
+                                  (int)zxv_as_number(zxv_get(a, zxv_string("day"))));
+  long long ob = ziran_ymd_to_ord((int)zxv_as_number(zxv_get(b, zxv_string("year"))),
+                                  (int)zxv_as_number(zxv_get(b, zxv_string("month"))),
+                                  (int)zxv_as_number(zxv_get(b, zxv_string("day"))));
   if (mode == 0) {
     return oa == ob;
   }
@@ -672,7 +639,7 @@ static zx_value date_ctor(zx_value ctx, zx_value args) {
 static zx_value date_fromordinal(zx_value ctx, zx_value args) {
   (void)ctx;
   int y, m, d;
-  ord_to_ymd((long long)zxv_as_number(zxv_get(args, zxv_number(0))), &y, &m, &d);
+  checked_ordinal((long long)zxv_as_number(zxv_get(args, zxv_number(0))), &y, &m, &d);
   return make_date(y, m, d);
 }
 
@@ -695,9 +662,9 @@ static zx_value date_fromtimestamp(zx_value ctx, zx_value args) {
   (void)ctx;
   double sec = zxv_as_number(zxv_get(args, zxv_number(0)));
   long long days = floor_div((long long)floor(sec), 86400LL);
-  long long ord = ymd_to_ord(1970, 1, 1) + days;
+  long long ord = ziran_ymd_to_ord(1970, 1, 1) + days;
   int y, m, d;
-  ord_to_ymd(ord, &y, &m, &d);
+  checked_ordinal(ord, &y, &m, &d);
   return make_date(y, m, d);
 }
 
@@ -789,14 +756,14 @@ static zx_value time_ctor(zx_value ctx, zx_value args) {
 /* ---- datetime ---- */
 
 static long long dt_to_epoch_us(zx_value dt) {
-  long long ord = ymd_to_ord((int)zxv_as_number(zxv_get(dt, zxv_string("year"))),
-                             (int)zxv_as_number(zxv_get(dt, zxv_string("month"))),
-                             (int)zxv_as_number(zxv_get(dt, zxv_string("day"))));
+  long long ord = ziran_ymd_to_ord((int)zxv_as_number(zxv_get(dt, zxv_string("year"))),
+                                   (int)zxv_as_number(zxv_get(dt, zxv_string("month"))),
+                                   (int)zxv_as_number(zxv_get(dt, zxv_string("day"))));
   long long hh = (long long)zxv_as_number(zxv_get(dt, zxv_string("hour")));
   long long mm = (long long)zxv_as_number(zxv_get(dt, zxv_string("minute")));
   long long ss = (long long)zxv_as_number(zxv_get(dt, zxv_string("second")));
   long long us = (long long)zxv_as_number(zxv_get(dt, zxv_string("microsecond")));
-  long long epoch_days = ord - ymd_to_ord(1970, 1, 1);
+  long long epoch_days = ord - ziran_ymd_to_ord(1970, 1, 1);
   return ((epoch_days * 24LL + hh) * 60LL + mm) * 60LL * 1000000LL + ss * 1000000LL +
          us;
 }
@@ -810,7 +777,7 @@ static zx_value epoch_us_to_dt(long long total_us, zx_value tz) {
   int mm = (int)((rem % 3600) / 60);
   int ss = (int)(rem % 60);
   int y, m, d;
-  ord_to_ymd(ymd_to_ord(1970, 1, 1) + days, &y, &m, &d);
+  checked_ordinal(ziran_ymd_to_ord(1970, 1, 1) + days, &y, &m, &d);
   return make_datetime(y, m, d, hh, mm, ss, us, tz);
 }
 
@@ -1282,7 +1249,7 @@ static Value civil_ctime(Value self, Value args) {
   int dt = zx_truth(zx_get(self, "_dt"));
   char buf[64];
   snprintf(buf, sizeof(buf), "%s %s %2d %02d:%02d:%02d %04d",
-           WEEKDAYS_ABBR[weekday_of(y, m, d)], MONTHS_ABBR[m], d,
+           WEEKDAYS_ABBR[ziran_weekday_of(y, m, d)], MONTHS_ABBR[m], d,
            dt ? (int)zx_number(zx_get(self, "hour")) : 0,
            dt ? (int)zx_number(zx_get(self, "minute")) : 0,
            dt ? (int)zx_number(zx_get(self, "second")) : 0, y);
@@ -1297,10 +1264,10 @@ static Value tuple_of(Value self, int utc) {
   int y = (int)zx_number(zx_get(self, "year")),
       m = (int)zx_number(zx_get(self, "month")),
       d = (int)zx_number(zx_get(self, "day"));
-  return py_tuple_from_array(
-      zx_list(y, m, d, dt ? zx_get(self, "hour") : zx(0),
-              dt ? zx_get(self, "minute") : zx(0), dt ? zx_get(self, "second") : zx(0),
-              weekday_of(y, m, d), days_before_month(y, m) + d, utc ? 0 : -1));
+  return py_tuple_from_array(zx_list(
+      y, m, d, dt ? zx_get(self, "hour") : zx(0), dt ? zx_get(self, "minute") : zx(0),
+      dt ? zx_get(self, "second") : zx(0), ziran_weekday_of(y, m, d),
+      ziran_days_before_month(y, m) + d, utc ? 0 : -1));
 }
 
 static Value civil_tuple(Value self, Value args) {
@@ -1320,10 +1287,10 @@ static Value from_week(Value dt, Value args) {
   if (week < 1 || week > 53 || day < 1 || day > 7) {
     py_throw("ValueError", "invalid ISO week date");
   }
-  long long ord =
-      ymd_to_ord(year, 1, 4) - weekday_of(year, 1, 4) + (week - 1) * 7 + day - 1;
+  long long ord = ziran_ymd_to_ord(year, 1, 4) - ziran_weekday_of(year, 1, 4) +
+                  (week - 1) * 7 + day - 1;
   int y, m, d, iy, iw, id;
-  ord_to_ymd(ord, &y, &m, &d);
+  checked_ordinal(ord, &y, &m, &d);
   iso_calendar_of(y, m, d, &iy, &iw, &id);
   if (iy != year) {
     py_throw("ValueError", "invalid ISO week");
