@@ -3,31 +3,7 @@
 #define DT_MINYEAR 1
 #define DT_MAXYEAR 9999
 
-static int is_leap_year(int y) {
-  return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
-}
-
-static int days_in_month(int y, int m) {
-  static const int dim[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-  if (m == 2 && is_leap_year(y)) {
-    return 29;
-  }
-  return dim[m - 1];
-}
-
-static long long days_before_year(int y) {
-  long long yy = (long long)y - 1;
-  return yy * 365 + yy / 4 - yy / 100 + yy / 400;
-}
-
-static long long days_before_month(int y, int m) {
-  static const int dbm[12] = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
-  return dbm[m - 1] + (m > 2 && is_leap_year(y) ? 1 : 0);
-}
-
-static long long ymd_to_ord(int y, int m, int d) {
-  return days_before_year(y) + days_before_month(y, m) + d;
-}
+#include "py_calendar.h"
 
 static void ord_to_ymd(long long n, int *y_out, int *m_out, int *d_out) {
   if (n < 1 || n > 3652059LL) {
@@ -373,10 +349,6 @@ static const char *const MONTHS[] = {
 static const char *const MONTHS_ABBR[] = {"",    "Jan", "Feb", "Mar", "Apr",
                                           "May", "Jun", "Jul", "Aug", "Sep",
                                           "Oct", "Nov", "Dec"};
-
-static int weekday_of(int y, int m, int d) {
-  return (int)((ymd_to_ord(y, m, d) + 6) % 7); /* 0 = Monday .. 6 = Sunday */
-}
 
 static void iso_calendar_of(int y, int m, int d, int *iso_y, int *iso_w, int *iso_d) {
   int wd = weekday_of(y, m, d); /* 0..6 */
