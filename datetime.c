@@ -69,6 +69,7 @@ static long long floor_div(long long a, long long b) {
 
 static zx_value make_timedelta_us(long long total_us);
 static Value make_delta(long long days, long long secs, long long us);
+static Value numeric_delta(Value context, Value result);
 
 static long long td_total_us(zx_value td) {
   double d = zxv_as_number(zxv_get(td, zxv_string("days")));
@@ -79,15 +80,16 @@ static long long td_total_us(zx_value td) {
 
 static zx_value td_total_seconds(zx_value self, zx_value args) {
   (void)args;
-  return zx(zx_number(zx_get(self, "days")) * 86400 +
-            zx_number(zx_get(self, "seconds")) +
-            zx_number(zx_get(self, "microseconds")) / 1000000.0);
+  return py_float(self, zx_number(zx_get(self, "days")) * 86400 +
+                            zx_number(zx_get(self, "seconds")) +
+                            zx_number(zx_get(self, "microseconds")) / 1000000.0);
 }
 
 static zx_value td_add(zx_value self, zx_value args) {
   zx_value other = zxv_get(args, zxv_number(0));
   if (!py_absent(zxv_get(other, zxv_string("_td")))) {
-    return make_timedelta_us(td_total_us(self) + td_total_us(other));
+    return numeric_delta(self,
+                         make_timedelta_us(td_total_us(self) + td_total_us(other)));
   }
   if (!py_absent(zxv_get(other, zxv_string("_dt"))) ||
       !py_absent(zxv_get(other, zxv_string("_date")))) {
@@ -101,16 +103,17 @@ static zx_value td_sub(zx_value self, zx_value args) {
   if (py_absent(zxv_get(other, zxv_string("_td")))) {
     py_throw("TypeError", "unsupported operand type(s) for -");
   }
-  return make_timedelta_us(td_total_us(self) - td_total_us(other));
+  return numeric_delta(self, make_timedelta_us(td_total_us(self) - td_total_us(other)));
 }
 
 static zx_value td_mul(zx_value self, zx_value args) {
   zx_value other = zxv_get(args, zxv_number(0));
-  if (!zxv_is_number(other)) {
+  if (!py_is_real(other)) {
     py_throw("TypeError", "unsupported operand type(s) for *");
   }
   double k = zxv_as_number(other);
-  return make_timedelta_us((long long)llround((double)td_total_us(self) * k));
+  return numeric_delta(
+      self, make_timedelta_us((long long)llround((double)td_total_us(self) * k)));
 }
 
 static zx_value td_truediv(zx_value self, zx_value args) {
@@ -120,14 +123,15 @@ static zx_value td_truediv(zx_value self, zx_value args) {
     if (d == 0) {
       py_throw("ZeroDivisionError", "timedelta division by zero");
     }
-    return zxv_number((double)td_total_us(self) / (double)d);
+    return py_float(self, (double)td_total_us(self) / (double)d);
   }
-  if (zxv_is_number(other)) {
+  if (py_is_real(other)) {
     double d = zxv_as_number(other);
     if (d == 0.0) {
       py_throw("ZeroDivisionError", "timedelta division by zero");
     }
-    return make_timedelta_us((long long)llround((double)td_total_us(self) / d));
+    return numeric_delta(
+        self, make_timedelta_us((long long)llround((double)td_total_us(self) / d)));
   }
   py_throw("TypeError", "unsupported operand type(s) for /");
 }
@@ -267,6 +271,14 @@ static Value make_delta(long long days, long long secs, long long us) {
   return obj;
 }
 
+static Value numeric_delta(Value context, Value result) {
+  Value factory = py_numeric_factory(context);
+  if (!py_absent(factory)) {
+    zx_set(result, "$float", factory);
+  }
+  return result;
+}
+
 static zx_value timedelta_ctor(zx_value ctx, zx_value args) {
   (void)ctx;
   zx_value kw;
@@ -281,7 +293,7 @@ static zx_value timedelta_ctor(zx_value ctx, zx_value args) {
   double total_us =
       ((((wks * 7.0 + days) * 24.0 + hrs) * 60.0 + mins) * 60.0 + secs) * 1000000.0 +
       ms * 1000.0 + us;
-  return make_timedelta_us((long long)llround(total_us));
+  return numeric_delta(ctx, make_timedelta_us((long long)llround(total_us)));
 }
 
 /* ---- timezone ---- */
@@ -1304,7 +1316,19 @@ static Value dt_ordinal(Value ctx, Value args) {
       ctx, zx_list(date_fromordinal(ctx, args), make_time(0, 0, 0, 0, zx_null())));
 }
 
+static Value python_numeric(Value unused, Value args) {
+  (void)unused;
+  Value ctx = py_numeric_context(zx_get(args, 0), zx_undefined());
+  Value ctor = zxv_bind(timedelta_ctor, ctx);
+  zx_set(ctor, "min", numeric_delta(ctx, make_delta(-999999999, 0, 0)));
+  zx_set(ctor, "max", numeric_delta(ctx, make_delta(999999999, 86399, 999999)));
+  zx_set(ctor, "resolution", numeric_delta(ctx, make_delta(0, 0, 1)));
+  return zx_props("timedelta", ctor);
+}
+
 static void zx_module_init(void) {
+  zxv_export("_python_numeric", zxv_bind(python_numeric, zx_undefined()),
+             "(wrap: (value: number) => any) => any");
   Value ctx = zx_object();
   Value base = zxv_bind(civil_timezone, ctx);
   zx_set(ctx, "type", base);
