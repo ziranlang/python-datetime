@@ -60,13 +60,9 @@ static Value calendar_month(Value mode, Value args) {
 }
 
 static void zx_module_init(void) {
-  zxv_export("isleap", zxv_bind(leap, zx_bool(0)), "(year: number) => boolean");
-  zxv_export("leapdays", zxv_bind(leap, zx_bool(1)),
-             "(y1: number, y2: number) => number");
-  zxv_export("weekday", zxv_bind(calendar_month, zx(0)),
-             "(year: number, month: number, day: number) => number");
-  zxv_export("monthrange", zxv_bind(calendar_month, zx(1)),
-             "(year: number, month: number) => [number, number]");
-  zxv_export("monthcalendar", zxv_bind(calendar_month, zx(2)),
-             "(year: number, month: number) => number[][]");
+  zxv_export("isleap", zxv_bind(leap, zx_bool(0)));
+  zxv_export("leapdays", zxv_bind(leap, zx_bool(1)));
+  zxv_export("weekday", zxv_bind(calendar_month, zx(0)));
+  zxv_export("monthrange", zxv_bind(calendar_month, zx(1)));
+  zxv_export("monthcalendar", zxv_bind(calendar_month, zx(2)));
 }

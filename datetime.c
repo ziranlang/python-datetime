@@ -1327,13 +1327,12 @@ static Value python_numeric(Value unused, Value args) {
 }
 
 static void zx_module_init(void) {
-  zxv_export("_python_numeric", zxv_bind(python_numeric, zx_undefined()),
-             "(wrap: (value: number) => any) => any");
+  zxv_export("_python_numeric", zxv_bind(python_numeric, zx_undefined()));
   Value ctx = zx_object();
   Value base = zxv_bind(civil_timezone, ctx);
   zx_set(ctx, "type", base);
   zx_set(base, "__name__", "tzinfo");
-  zxv_export("tzinfo", base, "any");
+  zxv_export("tzinfo", base);
   zx_value utc = make_timezone(make_timedelta_us(0), zxv_string("UTC"));
   zx_set(utc, "$type", base);
   zx_value tz_fn = zxv_bind(timezone_ctor, base);
@@ -1381,21 +1380,17 @@ static void zx_module_init(void) {
   zx_set(dt_fn, "resolution", tick);
   zx_set(time_fn, "resolution", tick);
   zx_set(delta_fn, "resolution", tick);
-  zxv_export("MINYEAR", zxv_number(DT_MINYEAR), "number");
-  zxv_export("MAXYEAR", zxv_number(DT_MAXYEAR), "number");
-  zxv_export("UTC", utc, "any");
-  zxv_export("timezone", tz_fn, "any");
-  zxv_export("timedelta", delta_fn, "any");
-  zxv_export("date", d_fn, "any");
-  zxv_export("time", time_fn, "any");
-  zxv_export("datetime", dt_fn, "any");
-  zxv_export("date_fromisoformat", zxv_bind(date_fromisoformat, zxv_undefined()),
-             "(date_string: string) => any");
-  zxv_export("datetime_fromisoformat", zxv_bind(dt_fromisoformat, zxv_undefined()),
-             "(date_string: string) => any");
-  zxv_export("datetime_strptime", zxv_bind(dt_strptime, zxv_undefined()),
-             "(date_string: string, format: string) => any");
-  zxv_export("datetime_now", zxv_bind(dt_now, zxv_undefined()), "(tz?: any) => any");
-  zxv_export("datetime_combine", zxv_bind(dt_combine, zxv_undefined()),
-             "(date: any, time: any, tzinfo?: any) => any");
+  zxv_export("MINYEAR", zxv_number(DT_MINYEAR));
+  zxv_export("MAXYEAR", zxv_number(DT_MAXYEAR));
+  zxv_export("UTC", utc);
+  zxv_export("timezone", tz_fn);
+  zxv_export("timedelta", delta_fn);
+  zxv_export("date", d_fn);
+  zxv_export("time", time_fn);
+  zxv_export("datetime", dt_fn);
+  zxv_export("date_fromisoformat", zxv_bind(date_fromisoformat, zxv_undefined()));
+  zxv_export("datetime_fromisoformat", zxv_bind(dt_fromisoformat, zxv_undefined()));
+  zxv_export("datetime_strptime", zxv_bind(dt_strptime, zxv_undefined()));
+  zxv_export("datetime_now", zxv_bind(dt_now, zxv_undefined()));
+  zxv_export("datetime_combine", zxv_bind(dt_combine, zxv_undefined()));
 }
