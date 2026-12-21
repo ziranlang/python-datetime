@@ -4,8 +4,8 @@
   "license": "BSD-3-Clause",
   "description": "Python interfaces for calendar, datetime.",
   "dependencies": {
-    "ziran/python": "3654fcdbe499f493b7651ea362b1787a01027e31",
-    "ziran/time": "065b766d317618bfd9526eedb4aaed79050a38ab"
+    "ziran/python": "ca4c03decd0317d02a8512d54ad7d0bd5ad7023b",
+    "ziran/time": "7639f7bca9e36951c5d3449e78809fcfcd15bf45"
   },
   "entries": {
     "calendar": {
