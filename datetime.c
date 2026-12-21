@@ -1,4 +1,5 @@
 #include "../python/py_common.h"
+#include "../python/py_text.h"
 #include <zx.h>
 
 static Value tz_fromutc(Value self, Value args);
@@ -1222,7 +1223,7 @@ static Value dt_timetz(Value self, Value args) {
 static Value time_parse(Value ctx, Value args) {
   Value text = zx_get(args, 0);
   if (zx_char_code(text, 0) == 'T') {
-    text = zx_method(text, "slice", 1);
+    text = zxv_units_after(text, 1);
   }
   Value parsed = dt_fromisoformat(ctx, zx_list(zx_join("1900-01-01T", text)));
   return dt_timetz(parsed, zx_array());
