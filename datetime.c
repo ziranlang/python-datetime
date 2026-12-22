@@ -66,6 +66,36 @@ static long long floor_div(long long a, long long b) {
   return q;
 }
 
+/* Compares two values for == != < <= > >=, numbered from 0. */
+static int compared(long long a, long long b, int mode) {
+  switch (mode) {
+  case 0:
+    return a == b;
+  case 1:
+    return a != b;
+  case 2:
+    return a < b;
+  case 3:
+    return a <= b;
+  case 4:
+    return a > b;
+  default:
+    return a >= b;
+  }
+}
+
+static int incomparable(int mode, const char *message) {
+  if (mode > 1) {
+    py_throw("TypeError", message);
+  }
+  return mode == 1;
+}
+
+/* Hashes are integers that a double holds exactly. */
+static Value hash_of(long long value) {
+  return zxv_number((double)(value % 9007199254740881LL));
+}
+
 /* ---- timedelta ---- */
 
 static zx_value make_timedelta_us(long long total_us);
@@ -142,25 +172,14 @@ static zx_value td_cmp(zx_value mode_val, zx_value args) {
   zx_value self = zxv_get(args, zxv_number(0));
   zx_value other = zxv_get(args, zxv_number(1));
   if (py_absent(other) || py_absent(zxv_get(other, zxv_string("_td")))) {
-    return zxv_boolean(mode == 1);
+    return zxv_boolean(incomparable(mode, "can't compare timedelta to this type"));
   }
-  long long a = td_total_us(self), b = td_total_us(other);
-  if (mode == 0) {
-    return zxv_boolean(a == b);
-  }
-  if (mode == 1) {
-    return zxv_boolean(a != b);
-  }
-  if (mode == 2) {
-    return zxv_boolean(a < b);
-  }
-  if (mode == 3) {
-    return zxv_boolean(a <= b);
-  }
-  if (mode == 4) {
-    return zxv_boolean(a > b);
-  }
-  return zxv_boolean(a >= b);
+  return zxv_boolean(compared(td_total_us(self), td_total_us(other), mode));
+}
+
+static Value td_hash(Value self, Value args) {
+  (void)args;
+  return hash_of(td_total_us(self));
 }
 
 static zx_value td_bool(zx_value self, zx_value args) {
@@ -263,6 +282,7 @@ static Value make_delta(long long days, long long secs, long long us) {
   zxv_set(obj, zxv_string("__str__"), zxv_bind(td_str, obj));
   zxv_set(obj, zxv_string("__repr__"), zxv_bind(td_repr, obj));
   zxv_set(obj, zxv_string("__eq__"), zxv_bind(td_eq, obj));
+  zx_set(obj, "__hash__", zxv_bind(td_hash, obj));
   zxv_set(obj, zxv_string("__ne__"), zxv_bind(td_ne, obj));
   zxv_set(obj, zxv_string("__lt__"), zxv_bind(td_lt, obj));
   zxv_set(obj, zxv_string("__le__"), zxv_bind(td_le, obj));
@@ -309,6 +329,18 @@ static zx_value tz_tzname(zx_value self, zx_value args) {
   return zxv_get(self, zxv_string("_name"));
 }
 
+static Value tz_eq(Value self, Value args) {
+  Value other = zx_get(args, 0);
+  return zxv_boolean(!py_absent(other) && zx_truth(zx_get(other, "_tz")) &&
+                     td_total_us(zx_get(self, "_offset")) ==
+                         td_total_us(zx_get(other, "_offset")));
+}
+
+static Value tz_hash(Value self, Value args) {
+  (void)args;
+  return hash_of(td_total_us(zx_get(self, "_offset")));
+}
+
 static zx_value make_timezone(zx_value offset, zx_value name_val) {
   if (py_absent(name_val)) {
     long long us = td_total_us(offset);
@@ -327,6 +359,8 @@ static zx_value make_timezone(zx_value offset, zx_value name_val) {
       zxv_record("_tz", zxv_boolean(1), "_offset", offset, "_name", name_val);
   zx_set(obj, "dst", zxv_bind(zone_dst, obj));
   zx_set(obj, "fromutc", zxv_bind(tz_fromutc, obj));
+  zx_set(obj, "__eq__", zxv_bind(tz_eq, obj));
+  zx_set(obj, "__hash__", zxv_bind(tz_hash, obj));
   zxv_set(obj, zxv_string("utcoffset"), zxv_bind(tz_utcoffset, obj));
   zxv_set(obj, zxv_string("tzname"), zxv_bind(tz_tzname, obj));
   zxv_set(obj, zxv_string("__str__"), zxv_bind(tz_tzname, obj));
@@ -550,33 +584,23 @@ static zx_value date_sub(zx_value self, zx_value args) {
   py_throw("TypeError", "unsupported operand type(s) for -");
 }
 
+static long long date_ordinal(Value date) {
+  return ziran_ymd_to_ord((int)zxv_as_number(zx_get(date, "year")),
+                          (int)zxv_as_number(zx_get(date, "month")),
+                          (int)zxv_as_number(zx_get(date, "day")));
+}
+
 static int date_cmp_val(zx_value a, zx_value b, int mode) {
   if (py_absent(b) || py_absent(zxv_get(b, zxv_string("_date"))) ||
       !py_absent(zxv_get(b, zxv_string("_dt")))) {
-    return mode == 1;
+    return incomparable(mode, "can't compare date to this type");
   }
-  long long oa = ziran_ymd_to_ord((int)zxv_as_number(zxv_get(a, zxv_string("year"))),
-                                  (int)zxv_as_number(zxv_get(a, zxv_string("month"))),
-                                  (int)zxv_as_number(zxv_get(a, zxv_string("day"))));
-  long long ob = ziran_ymd_to_ord((int)zxv_as_number(zxv_get(b, zxv_string("year"))),
-                                  (int)zxv_as_number(zxv_get(b, zxv_string("month"))),
-                                  (int)zxv_as_number(zxv_get(b, zxv_string("day"))));
-  if (mode == 0) {
-    return oa == ob;
-  }
-  if (mode == 1) {
-    return oa != ob;
-  }
-  if (mode == 2) {
-    return oa < ob;
-  }
-  if (mode == 3) {
-    return oa <= ob;
-  }
-  if (mode == 4) {
-    return oa > ob;
-  }
-  return oa >= ob;
+  return compared(date_ordinal(a), date_ordinal(b), mode);
+}
+
+static Value date_hash(Value self, Value args) {
+  (void)args;
+  return hash_of(date_ordinal(self));
 }
 
 static zx_value date_eq(zx_value self, zx_value args) {
@@ -631,6 +655,7 @@ static zx_value make_date(int y, int m, int d) {
   zxv_set(obj, zxv_string("__str__"), zxv_bind(date_isoformat, obj));
   zxv_set(obj, zxv_string("__repr__"), zxv_bind(date_repr, obj));
   zxv_set(obj, zxv_string("__eq__"), zxv_bind(date_eq, obj));
+  zx_set(obj, "__hash__", zxv_bind(date_hash, obj));
   zxv_set(obj, zxv_string("__ne__"), zxv_bind(date_ne, obj));
   zxv_set(obj, zxv_string("__lt__"), zxv_bind(date_lt, obj));
   zxv_set(obj, zxv_string("__le__"), zxv_bind(date_le, obj));
@@ -728,6 +753,68 @@ static zx_value time_strftime(zx_value self, zx_value args) {
   return res;
 }
 
+/* Moves a time with a zone to UTC. Returns whether it has one. */
+static int utc_shift(Value moment, long long *at) {
+  Value offset = get_zone_info(zx_list(moment, "utcoffset"), zx_undefined());
+  if (py_absent(offset)) {
+    return 0;
+  }
+  *at -= td_total_us(offset);
+  return 1;
+}
+
+static long long time_us(Value time) {
+  return ((long long)zxv_as_number(zx_get(time, "hour")) * 3600 +
+          (long long)zxv_as_number(zx_get(time, "minute")) * 60 +
+          (long long)zxv_as_number(zx_get(time, "second"))) *
+             1000000LL +
+         (long long)zxv_as_number(zx_get(time, "microsecond"));
+}
+
+static Value time_cmp(Value self, Value args, int mode) {
+  Value other = zx_get(args, 0);
+  if (py_absent(other) || py_absent(zx_get(other, "_time"))) {
+    return zxv_boolean(incomparable(mode, "can't compare time to this type"));
+  }
+  long long a = time_us(self), b = time_us(other);
+  if (utc_shift(self, &a) != utc_shift(other, &b)) {
+    return zxv_boolean(
+        incomparable(mode, "can't compare offset-naive and offset-aware times"));
+  }
+  return zxv_boolean(compared(a, b, mode));
+}
+
+static Value time_eq(Value self, Value args) {
+  return time_cmp(self, args, 0);
+}
+
+static Value time_ne(Value self, Value args) {
+  return time_cmp(self, args, 1);
+}
+
+static Value time_lt(Value self, Value args) {
+  return time_cmp(self, args, 2);
+}
+
+static Value time_le(Value self, Value args) {
+  return time_cmp(self, args, 3);
+}
+
+static Value time_gt(Value self, Value args) {
+  return time_cmp(self, args, 4);
+}
+
+static Value time_ge(Value self, Value args) {
+  return time_cmp(self, args, 5);
+}
+
+static Value time_hash(Value self, Value args) {
+  (void)args;
+  long long at = time_us(self);
+  utc_shift(self, &at);
+  return hash_of(at);
+}
+
 static zx_value make_time(int hh, int mm, int ss, int us, zx_value tz) {
   check_time(hh, mm, ss, us);
   zx_value obj = zxv_record("_time", zxv_boolean(1), "hour", zxv_number(hh), "minute",
@@ -738,6 +825,13 @@ static zx_value make_time(int hh, int mm, int ss, int us, zx_value tz) {
   zx_set(obj, "tzname", zxv_bind(get_zone_info, zx_list(obj, "tzname")));
   zx_set(obj, "dst", zxv_bind(get_zone_info, zx_list(obj, "dst")));
   zx_set(obj, "replace", zxv_bind(time_replace, obj));
+  zx_set(obj, "__eq__", zxv_bind(time_eq, obj));
+  zx_set(obj, "__ne__", zxv_bind(time_ne, obj));
+  zx_set(obj, "__lt__", zxv_bind(time_lt, obj));
+  zx_set(obj, "__le__", zxv_bind(time_le, obj));
+  zx_set(obj, "__gt__", zxv_bind(time_gt, obj));
+  zx_set(obj, "__ge__", zxv_bind(time_ge, obj));
+  zx_set(obj, "__hash__", zxv_bind(time_hash, obj));
   zxv_set(obj, zxv_string("isoformat"), zxv_bind(time_isoformat, obj));
   zxv_set(obj, zxv_string("strftime"), zxv_bind(time_strftime, obj));
   zxv_set(obj, zxv_string("__str__"), zxv_bind(time_isoformat, obj));
@@ -915,32 +1009,31 @@ static zx_value dt_sub(zx_value self, zx_value args) {
                           zxv_get(self, zxv_string("tzinfo")));
   }
   if (!py_absent(zxv_get(other, zxv_string("_dt")))) {
-    return make_timedelta_us(dt_to_epoch_us(self) - dt_to_epoch_us(other));
+    long long left = dt_to_epoch_us(self), right = dt_to_epoch_us(other);
+    if (utc_shift(self, &left) != utc_shift(other, &right)) {
+      py_throw("TypeError", "can't subtract offset-naive and offset-aware datetimes");
+    }
+    return make_timedelta_us(left - right);
   }
   py_throw("TypeError", "unsupported operand type(s) for -");
 }
 
 static int dt_cmp_val(zx_value a, zx_value b, int mode) {
   if (py_absent(b) || py_absent(zxv_get(b, zxv_string("_dt")))) {
-    return mode == 1;
+    return incomparable(mode, "can't compare datetime to this type");
   }
   long long ua = dt_to_epoch_us(a), ub = dt_to_epoch_us(b);
-  if (mode == 0) {
-    return ua == ub;
+  if (utc_shift(a, &ua) != utc_shift(b, &ub)) {
+    return incomparable(mode, "can't compare offset-naive and offset-aware datetimes");
   }
-  if (mode == 1) {
-    return ua != ub;
-  }
-  if (mode == 2) {
-    return ua < ub;
-  }
-  if (mode == 3) {
-    return ua <= ub;
-  }
-  if (mode == 4) {
-    return ua > ub;
-  }
-  return ua >= ub;
+  return compared(ua, ub, mode);
+}
+
+static Value dt_hash(Value self, Value args) {
+  (void)args;
+  long long at = dt_to_epoch_us(self);
+  utc_shift(self, &at);
+  return hash_of(at);
 }
 
 static zx_value dt_eq(zx_value self, zx_value args) {
@@ -1000,6 +1093,7 @@ static zx_value make_datetime(int y, int m, int d, int hh, int mm, int ss, int u
   zxv_set(obj, zxv_string("__str__"), zxv_bind(dt_str, obj));
   zxv_set(obj, zxv_string("__repr__"), zxv_bind(dt_str, obj));
   zxv_set(obj, zxv_string("__eq__"), zxv_bind(dt_eq, obj));
+  zx_set(obj, "__hash__", zxv_bind(dt_hash, obj));
   zxv_set(obj, zxv_string("__ne__"), zxv_bind(dt_ne, obj));
   zxv_set(obj, zxv_string("__lt__"), zxv_bind(dt_lt, obj));
   zxv_set(obj, zxv_string("__le__"), zxv_bind(dt_le, obj));
