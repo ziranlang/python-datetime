@@ -815,6 +815,51 @@ static Value time_hash(Value self, Value args) {
   return hash_of(at);
 }
 
+/* The repr omits the parts that are zero from the right, as CPython prints it. */
+static zx_value time_repr(zx_value self, zx_value args) {
+  (void)args;
+  int hh = (int)zxv_as_number(zxv_get(self, zxv_string("hour")));
+  int mm = (int)zxv_as_number(zxv_get(self, zxv_string("minute")));
+  int ss = (int)zxv_as_number(zxv_get(self, zxv_string("second")));
+  int us = (int)zxv_as_number(zxv_get(self, zxv_string("microsecond")));
+  char buf[80];
+  if (us) {
+    snprintf(buf, sizeof(buf), "datetime.time(%d, %d, %d, %d)", hh, mm, ss, us);
+  } else if (ss) {
+    snprintf(buf, sizeof(buf), "datetime.time(%d, %d, %d)", hh, mm, ss);
+  } else if (mm) {
+    snprintf(buf, sizeof(buf), "datetime.time(%d, %d)", hh, mm);
+  } else {
+    snprintf(buf, sizeof(buf), "datetime.time(%d)", hh);
+  }
+  return zxv_string(buf);
+}
+
+static zx_value dt_repr(zx_value self, zx_value args) {
+  (void)args;
+  int y = (int)zxv_as_number(zxv_get(self, zxv_string("year")));
+  int m = (int)zxv_as_number(zxv_get(self, zxv_string("month")));
+  int d = (int)zxv_as_number(zxv_get(self, zxv_string("day")));
+  int hh = (int)zxv_as_number(zxv_get(self, zxv_string("hour")));
+  int mm = (int)zxv_as_number(zxv_get(self, zxv_string("minute")));
+  int ss = (int)zxv_as_number(zxv_get(self, zxv_string("second")));
+  int us = (int)zxv_as_number(zxv_get(self, zxv_string("microsecond")));
+  char buf[112];
+  if (us) {
+    snprintf(buf, sizeof(buf), "datetime.datetime(%d, %d, %d, %d, %d, %d, %d)", y, m,
+             d, hh, mm, ss, us);
+  } else if (ss) {
+    snprintf(buf, sizeof(buf), "datetime.datetime(%d, %d, %d, %d, %d, %d)", y, m, d,
+             hh, mm, ss);
+  } else if (mm || hh) {
+    snprintf(buf, sizeof(buf), "datetime.datetime(%d, %d, %d, %d, %d)", y, m, d, hh,
+             mm);
+  } else {
+    snprintf(buf, sizeof(buf), "datetime.datetime(%d, %d, %d)", y, m, d);
+  }
+  return zxv_string(buf);
+}
+
 static zx_value make_time(int hh, int mm, int ss, int us, zx_value tz) {
   check_time(hh, mm, ss, us);
   zx_value obj = zxv_record("_time", zxv_boolean(1), "hour", zxv_number(hh), "minute",
@@ -835,6 +880,7 @@ static zx_value make_time(int hh, int mm, int ss, int us, zx_value tz) {
   zxv_set(obj, zxv_string("isoformat"), zxv_bind(time_isoformat, obj));
   zxv_set(obj, zxv_string("strftime"), zxv_bind(time_strftime, obj));
   zxv_set(obj, zxv_string("__str__"), zxv_bind(time_isoformat, obj));
+  zxv_set(obj, zxv_string("__repr__"), zxv_bind(time_repr, obj));
   return obj;
 }
 
@@ -1091,7 +1137,7 @@ static zx_value make_datetime(int y, int m, int d, int hh, int mm, int ss, int u
   zxv_set(obj, zxv_string("__add__"), zxv_bind(dt_add, obj));
   zxv_set(obj, zxv_string("__sub__"), zxv_bind(dt_sub, obj));
   zxv_set(obj, zxv_string("__str__"), zxv_bind(dt_str, obj));
-  zxv_set(obj, zxv_string("__repr__"), zxv_bind(dt_str, obj));
+  zxv_set(obj, zxv_string("__repr__"), zxv_bind(dt_repr, obj));
   zxv_set(obj, zxv_string("__eq__"), zxv_bind(dt_eq, obj));
   zx_set(obj, "__hash__", zxv_bind(dt_hash, obj));
   zxv_set(obj, zxv_string("__ne__"), zxv_bind(dt_ne, obj));
