@@ -1,4 +1,8 @@
 #include "calendar_types.h"
+static Value pendulum_zone(Value tz);
+static Value pendulum_current(Value zone);
+static void pendulum_clock_attach(Value obj);
+static void pendulum_zones_attach(Value obj);
 static Value pendulum_wrap(Value obj);
 static int pendulum_week_start, pendulum_week_end;
 
@@ -10,6 +14,8 @@ static int pendulum_week_index(Value value) {
   return (int)index;
 }
 
+static void pendulum_duration_attach(Value obj);
+#include "pendulum_navigation.h"
 
 static Value pendulum_shift(Value ctx, Value args) {
   Value self = zx_get(ctx, 0), kw;
@@ -116,7 +122,7 @@ static Value pendulum_same(Value context, Value args) {
   Value other = anniversary ? py_arg(args, n, 0, kw, "dt", zx_null())
                             : py_require_arg(args, n, 0, kw, "dt");
   if (anniversary && py_absent(other)) {
-    other = date_today(zx_null(), zx_array());
+    other = pendulum_current(zx_null());
   }
   return zx_bool(
       (anniversary || zx_equal(zx_get(self, "year"), zx_get(other, "year"))) &&
@@ -156,12 +162,15 @@ static void pendulum_clock_properties(Value obj) {
 }
 
 static Value pendulum_wrap(Value obj) {
+  pendulum_clock_attach(obj);
   int y = calendar_field(obj, "year", 0), m = calendar_field(obj, "month", 0),
       d = calendar_field(obj, "day", 0);
   zx_set(obj, "add", zxv_bind(pendulum_shift, zx_list(obj, 1)));
   zx_set(obj, "subtract", zxv_bind(pendulum_shift, zx_list(obj, -1)));
   zx_set(obj, "start_of", zxv_bind(pendulum_boundary, zx_list(obj, 0)));
   zx_set(obj, "end_of", zxv_bind(pendulum_boundary, zx_list(obj, 1)));
+  pendulum_duration_attach(obj);
+  pendulum_navigation(obj);
   zx_set(obj, "format", zxv_bind(pendulum_format, obj));
   zx_set(obj, "to_date_string", zxv_bind(date_isoformat, obj));
   zx_set(obj, "for_json", zx_get(obj, "isoformat"));
@@ -181,6 +190,7 @@ static Value pendulum_wrap(Value obj) {
   zx_set(obj, "is_anniversary", anniversary);
   if (zx_truth(zx_get(obj, "_dt"))) {
     pendulum_clock_properties(obj);
+    pendulum_zones_attach(obj);
   }
   return obj;
 }
@@ -194,7 +204,7 @@ static Value pendulum_datetime(Value utc, Value args) {
   size_t n = py_split_args(args, &kw);
   Value tz = py_arg(args, n, 7, kw, "tz", utc);
   Value obj = dt_ctor(utc, args);
-  zx_set(obj, "tzinfo", zx_equal(tz, "UTC") ? utc : tz);
+  zx_set(obj, "tzinfo", pendulum_zone(tz));
   with_fold(obj, py_arg(args, n, 8, kw, "fold", zx(1)));
   return pendulum_wrap(obj);
 }
@@ -257,6 +267,8 @@ static Value pendulum_wrap_time(Value obj) {
   zx_set(obj, "add_timedelta", zxv_bind(pendulum_time_shift, zx_list(obj, 1, 1)));
   zx_set(obj, "subtract_timedelta", zxv_bind(pendulum_time_shift, zx_list(obj, -1, 1)));
   zx_set(obj, "replace", zxv_bind(pendulum_time_replace, obj));
+  pendulum_duration_attach(obj);
+  pendulum_navigation(obj);
   zx_set(obj, "format", zxv_bind(pendulum_format, obj));
   zx_set(obj, "for_json", zx_get(obj, "isoformat"));
   return obj;
@@ -294,7 +306,11 @@ static void pendulum_constructors(Value type, int datetime) {
   zx_set(type, "fromisoformat", zxv_bind(pendulum_iso, zx_bool(datetime)));
 }
 
+#include "pendulum_zones.h"
+#include "pendulum_duration.h"
 #include "pendulum_week.h"
+#include "pendulum_construction.h"
+#include "pendulum_clock.h"
 
 static Value pendulum_module(Value utc) {
   Value date = zxv_bind(pendulum_date, utc), dt = zxv_bind(pendulum_datetime, utc);
@@ -312,5 +328,9 @@ static Value pendulum_module(Value utc) {
                "parse", zxv_bind(pendulum_parse, utc), "from_timestamp",
                zxv_bind(pendulum_timestamp, utc), "UTC", utc);
   pendulum_week_install(module);
+  pendulum_zones_install(module);
+  pendulum_duration_install(module);
+  pendulum_clock_install(module);
+  pendulum_factories(module);
   return module;
 }

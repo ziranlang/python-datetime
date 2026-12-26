@@ -334,7 +334,7 @@ static Value pd_diff(Value ctx, Value args) {
   Value diff;
   if (py_absent(zx_get(self, "year"))) {
     if (now) {
-      other = pendulum_wrap_time(dt_time(dt_now(zx_null(), zxv_array()), zxv_array()));
+      other = pendulum_wrap_time(dt_time(pendulum_current(zx_null()), zxv_array()));
     }
     long long delta = (time_us(other) / 1000000 - time_us(self) / 1000000) * 1000000;
     diff = pd_duration(0, absolute && delta < 0 ? -delta : delta, 0, 0);
@@ -343,10 +343,10 @@ static Value pd_diff(Value ctx, Value args) {
   } else {
     if (zx_truth(zx_get(self, "_dt"))) {
       if (now) {
-        other = pendulum_wrap(dt_now(zx_null(), zx_list(zx_get(self, "tzinfo"))));
+        other = pendulum_wrap(pendulum_current(zx_get(self, "tzinfo")));
       }
     } else if (now) {
-      other = pendulum_wrap(date_today(zx_null(), zxv_array()));
+      other = pendulum_wrap(dt_date(pendulum_current(zx_null()), zx_array()));
     } else if (zx_truth(zx_get(other, "_dt"))) {
       other = pendulum_wrap(make_date(calendar_field(other, "year", 0),
                                       calendar_field(other, "month", 0),

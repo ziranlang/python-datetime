@@ -116,8 +116,8 @@ static Value pendulum_average(Value self, Value args) {
   Value other = zx_get(args, 0);
   int timed = zx_truth(zx_get(self, "_dt"));
   if (py_absent(other)) {
-    other = timed ? dt_now(zx_null(), zx_list(zx_get(self, "tzinfo")))
-                  : date_today(zx_null(), zx_array());
+    other = timed ? pendulum_current(zx_get(self, "tzinfo"))
+                  : dt_date(pendulum_current(zx_null()), zx_array());
   }
   long long a = pendulum_point(self), diff = pendulum_point(other) - a;
   if (!timed) {
