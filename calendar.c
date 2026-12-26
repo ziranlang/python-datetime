@@ -25,6 +25,51 @@ static Value leap(Value mode, Value args) {
             floor(first / 100) + floor(last / 400) - floor(first / 400));
 }
 
+static int first_weekday;
+
+static Value week_start(Value set, Value args) {
+  if (zx_length(args) != (zx_truth(set) ? 1 : 0)) {
+    py_throw("TypeError", "invalid weekday argument count");
+  }
+  if (!zx_truth(set)) {
+    return zx(first_weekday);
+  }
+  int day = integer_arg(args, 0);
+  if (day < 0 || day > 6) {
+    py_throw("ValueError", "weekday must be in 0..6");
+  }
+  first_weekday = day;
+  return zxv_null();
+}
+
+static Value timegm(Value context, Value args) {
+  (void)context;
+  if (zx_length(args) != 1) {
+    py_throw("TypeError", "timegm expects a time tuple");
+  }
+  Value input = zx_get(args, 0);
+  if (zx_length(input) < 6) {
+    py_throw("ValueError", "timegm requires six fields");
+  }
+  int year = integer_arg(input, 0), month = integer_arg(input, 1);
+  if (year < 1 || year > 9999 || month < 1 || month > 12) {
+    py_throw("ValueError", "invalid year or month");
+  }
+  double days = ziran_days_from_civil(year, month, 1) + integer_arg(input, 2) - 1;
+  return zx(((days * 24 + integer_arg(input, 3)) * 60 + integer_arg(input, 4)) * 60 +
+            integer_arg(input, 5));
+}
+
+/* The tuple prints the Day name while unpacking gives its numeric value.
+ * The other field (month length) is always in 28..31. */
+static Value range_repr(Value value) {
+  static const char *const days[] = {
+      "calendar.MONDAY", "calendar.TUESDAY",  "calendar.WEDNESDAY", "calendar.THURSDAY",
+      "calendar.FRIDAY", "calendar.SATURDAY", "calendar.SUNDAY"};
+  int n = (int)zx_number(value);
+  return n >= 0 && n < 7 ? zxv_string(days[n]) : zxv_to_string(value);
+}
+
 static Value calendar_month(Value mode, Value args) {
   int op = (int)zx_number(mode);
   if (zx_length(args) != (op == 0 ? 3 : 2)) {
@@ -45,8 +90,11 @@ static Value calendar_month(Value mode, Value args) {
     return zx(ziran_weekday_of(year, month, day));
   }
   if (op == 1) {
-    return py_tuple_from_array(zx_list(first, days));
+    Value result = py_tuple_from_array(zx_list(first, days));
+    zxv_set(result, zxv_string("$itemRepr"), zxv_callback(range_repr));
+    return result;
   }
+  first = (first - first_weekday + 7) % 7;
   Value weeks = zxv_array();
   for (int start = 1 - first; start <= days; start += 7) {
     Value week = zxv_array();
@@ -60,6 +108,28 @@ static Value calendar_month(Value mode, Value args) {
 }
 
 static void zx_module_init(void) {
+  zxv_export("MONDAY", zx(0));
+  zxv_export("TUESDAY", zx(1));
+  zxv_export("WEDNESDAY", zx(2));
+  zxv_export("THURSDAY", zx(3));
+  zxv_export("FRIDAY", zx(4));
+  zxv_export("SATURDAY", zx(5));
+  zxv_export("SUNDAY", zx(6));
+  zxv_export("JANUARY", zx(1));
+  zxv_export("FEBRUARY", zx(2));
+  zxv_export("MARCH", zx(3));
+  zxv_export("APRIL", zx(4));
+  zxv_export("MAY", zx(5));
+  zxv_export("JUNE", zx(6));
+  zxv_export("JULY", zx(7));
+  zxv_export("AUGUST", zx(8));
+  zxv_export("SEPTEMBER", zx(9));
+  zxv_export("OCTOBER", zx(10));
+  zxv_export("NOVEMBER", zx(11));
+  zxv_export("DECEMBER", zx(12));
+  zxv_export("firstweekday", zxv_bind(week_start, zx_bool(0)));
+  zxv_export("setfirstweekday", zxv_bind(week_start, zx_bool(1)));
+  zxv_export("timegm", zxv_bind(timegm, zxv_null()));
   zxv_export("isleap", zxv_bind(leap, zx_bool(0)));
   zxv_export("leapdays", zxv_bind(leap, zx_bool(1)));
   zxv_export("weekday", zxv_bind(calendar_month, zx(0)));
