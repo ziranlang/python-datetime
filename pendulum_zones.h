@@ -149,18 +149,19 @@ static Value pz_clear(Value ctx, Value args) {
 }
 
 /* Locale operations DATA_ZONE and DATA_VALUES(timeZone). */
-static Value pz_local(Value ctx, Value args) {
-  (void)ctx;
-  (void)args;
-  if (!py_absent(pz_mock)) {
-    return pz_mock;
-  }
+static Value pz_system_zone(void) {
   if (py_absent(pz_system)) {
     const char *tz = getenv("TZ");
     Value name = tz && *tz ? zx(tz[0] == ':' ? tz + 1 : tz) : zxv_locale(8, zx_array());
     pz_system = pz_make(zx("timezone"), zx_list(name));
   }
   return pz_system;
+}
+
+static Value pz_local(Value ctx, Value args) {
+  (void)ctx;
+  (void)args;
+  return py_absent(pz_mock) ? pz_system_zone() : pz_mock;
 }
 
 static Value pz_list(Value ctx, Value args) {
@@ -229,13 +230,16 @@ static Value pz_change(Value ctx, Value args) {
   if (astimezone && (zxv_is_string(tz) || zxv_is_number(tz))) {
     py_throw("TypeError", "expected tzinfo");
   }
-  Value zone = py_absent(tz) ? pz_local(zx_null(), zx_null()) : pendulum_zone(tz);
+  /* datetime.astimezone consults the OS even under test_local_timezone. */
+  Value zone = py_absent(tz)
+                   ? (astimezone ? pz_system_zone() : pz_local(zx_null(), zx_null()))
+                   : pendulum_zone(tz);
   if (py_absent(zx_get(self, "tzinfo"))) {
     if (!astimezone) {
       return pendulum_wrap(pz_localize(
           zone, with_fold(epoch_us_to_dt(dt_to_epoch_us(self), zx_null()), zx(1)), 0));
     }
-    self = pz_localize(pz_local(zx_null(), zx_null()), self, 0);
+    self = pz_localize(pz_system_zone(), self, 0);
   }
   return pendulum_wrap(dt_astimezone(self, zx_list(zone)));
 }
