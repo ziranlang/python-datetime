@@ -585,8 +585,13 @@ static zx_value date_replace(zx_value self, zx_value args) {
   return make_date(y, m, d);
 }
 
+static Value apply_relative(Value self, Value delta, int sign);
+
 static zx_value date_add(zx_value self, zx_value args) {
   zx_value other = zxv_get(args, zxv_number(0));
+  if (zx_truth(zx_get(other, "$relative"))) {
+    return apply_relative(self, other, 1);
+  }
   if (py_absent(zxv_get(other, zxv_string("_td")))) {
     py_throw("TypeError", "unsupported operand type(s) for +");
   }
@@ -599,6 +604,9 @@ static zx_value date_add(zx_value self, zx_value args) {
 
 static zx_value date_sub(zx_value self, zx_value args) {
   zx_value other = zxv_get(args, zxv_number(0));
+  if (zx_truth(zx_get(other, "$relative"))) {
+    return apply_relative(self, other, -1);
+  }
   if (!py_absent(zxv_get(other, zxv_string("_td")))) {
     long long ord = (long long)zxv_as_number(date_toordinal(self, zxv_array())) -
                     (long long)zxv_as_number(zxv_get(other, zxv_string("days")));
@@ -1056,6 +1064,9 @@ static zx_value dt_replace(zx_value self, zx_value args) {
 
 static zx_value dt_add(zx_value self, zx_value args) {
   zx_value other = zxv_get(args, zxv_number(0));
+  if (zx_truth(zx_get(other, "$relative"))) {
+    return apply_relative(self, other, 1);
+  }
   if (py_absent(zxv_get(other, zxv_string("_td")))) {
     py_throw("TypeError", "unsupported operand type(s) for +");
   }
@@ -1065,6 +1076,9 @@ static zx_value dt_add(zx_value self, zx_value args) {
 
 static zx_value dt_sub(zx_value self, zx_value args) {
   zx_value other = zxv_get(args, zxv_number(0));
+  if (zx_truth(zx_get(other, "$relative"))) {
+    return apply_relative(self, other, -1);
+  }
   if (!py_absent(zxv_get(other, zxv_string("_td")))) {
     return epoch_us_to_dt(dt_to_epoch_us(self) - td_total_us(other),
                           zxv_get(self, zxv_string("tzinfo")));
@@ -1545,6 +1559,8 @@ static Value python_numeric(Value unused, Value args) {
   return zx_props("timedelta", ctor);
 }
 
+#include "date_libraries.h"
+
 static void zx_module_init(void) {
   zxv_export("_python_numeric", zxv_bind(python_numeric, zx_undefined()));
   Value ctx = zx_object();
@@ -1554,6 +1570,8 @@ static void zx_module_init(void) {
   zxv_export("tzinfo", base);
   zx_value utc = make_timezone(make_timedelta_us(0), zxv_string("UTC"));
   zx_set(utc, "$type", base);
+  zxv_export("_dateutil", dateutil_module(utc));
+  zxv_export("_pendulum", pendulum_module(utc));
   zx_value tz_fn = zxv_bind(timezone_ctor, base);
   zx_set(tz_fn, "__base__", base);
   zx_set(tz_fn, "min", make_timezone(make_timedelta_us(-86340000000LL), zx_null()));

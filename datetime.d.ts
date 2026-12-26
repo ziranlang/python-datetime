@@ -17,6 +17,8 @@ export declare const timezone: any;
 export declare const UTC: any;
 export declare const MAXYEAR: number;
 export declare const MINYEAR: number;
+export declare const _pendulum: any;
+export declare const _dateutil: any;
 export declare const tzinfo: any;
 
 export declare function _python_numeric(...args: any[]): any;
