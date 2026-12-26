@@ -1,9 +1,10 @@
 #include "../time/gregorian.h"
 #include "../python/py_common.h"
 #include <zx.h>
+#include "calendar_types.h"
 
 static int integer_arg(Value args, int index) {
-  Value v = zx_get(args, index);
+  Value v = calendar_payload(zx_get(args, index));
   double n = zx_number(v);
   if (!zxv_is_number(v) || !isfinite(n) || n != floor(n) || fabs(n) > 2147483647) {
     py_throw("TypeError", "expected an integer in calendar range");
@@ -26,6 +27,7 @@ static Value leap(Value mode, Value args) {
 }
 
 static int first_weekday;
+#include "calendar_grid.h"
 
 static Value week_start(Value set, Value args) {
   if (zx_length(args) != (zx_truth(set) ? 1 : 0)) {
@@ -36,7 +38,7 @@ static Value week_start(Value set, Value args) {
   }
   int day = integer_arg(args, 0);
   if (day < 0 || day > 6) {
-    py_throw("ValueError", "weekday must be in 0..6");
+    zxv_throw(calendar_type_error(1, zx(day)));
   }
   first_weekday = day;
   return zxv_null();
@@ -77,7 +79,10 @@ static Value calendar_month(Value mode, Value args) {
   }
   int year = integer_arg(args, 0), month = integer_arg(args, 1);
   if (month < 1 || month > 12) {
-    py_throw("ValueError", "month must be in 1..12");
+    if (op == 0) {
+      py_throw("ValueError", "month must be in 1..12");
+    }
+    zxv_throw(calendar_type_error(0, zx(month)));
   }
   /* A Gregorian cycle is exactly 400 years, including its weekday pattern. */
   year = 2000 + year % 400;
@@ -94,20 +99,58 @@ static Value calendar_month(Value mode, Value args) {
     zxv_set(result, zxv_string("$itemRepr"), zxv_callback(range_repr));
     return result;
   }
-  first = (first - first_weekday + 7) % 7;
-  Value weeks = zxv_array();
-  for (int start = 1 - first; start <= days; start += 7) {
-    Value week = zxv_array();
-    for (int i = 0; i < 7; i++) {
-      int day = start + i;
-      zx_set(week, i, day < 1 || day > days ? 0 : day);
+  return month_grid(year, month, first_weekday, DAYS, 0);
+}
+
+#include "calendar_format.h"
+
+static Value new_calendar(Value kind, Value args) {
+  static const char *const names[] = {"firstweekday", "locale"};
+  cal_signature(args, names, 0, zx_number(kind) > 2 ? 2 : 1);
+  int base = cal_int(args, 0, "firstweekday", 0);
+  Value cal = zx_props("firstweekday", (base % 7 + 7) % 7);
+  bind_grid(cal);
+  int style = (int)zx_number(kind);
+  if (style) {
+    Value locale = style > 2 ? cal_option(args, 1, "locale", zxv_null()) : zxv_null();
+    int spanish = !py_absent(locale) && zxv_starts_with(locale, zx("es_PY"));
+    if (!py_absent(locale) && !spanish && !zxv_starts_with(locale, zx("C")) &&
+        !zxv_starts_with(locale, zx("en_US")) && !zxv_equal(locale, zx("POSIX")) &&
+        !zxv_equal(locale, zx(""))) {
+      py_throw("Error", "unsupported locale setting");
     }
-    zx_set(weeks, zx_length(weeks), week);
+    if (style > 2) {
+      zx_set(cal, "locale", py_absent(locale) ? zx("C") : locale);
+    }
+    bind_formats(cal, style % 2 == 0, spanish);
   }
-  return weeks;
+  return cal;
 }
 
 static void zx_module_init(void) {
+  calendar_types_init();
+  zxv_export("Day", calendar_day_type);
+  zxv_export("Month", calendar_month_type);
+  zxv_export("IllegalMonthError", calendar_month_error_type);
+  zxv_export("IllegalWeekdayError", calendar_weekday_error_type);
+  Value text = new_calendar(zx(1), zxv_array());
+  Value html = zxv_bind(new_calendar, zx(2)), localized = zxv_bind(new_calendar, zx(4));
+  css_defaults(html);
+  css_defaults(localized);
+  zxv_export("HTMLCalendar", html);
+  zxv_export("LocaleHTMLCalendar", localized);
+  zxv_export("TextCalendar", zxv_bind(new_calendar, zx(1)));
+  zxv_export("LocaleTextCalendar", zxv_bind(new_calendar, zx(3)));
+  zxv_export("day_name", cal_names(0, 0, 0));
+  zxv_export("day_abbr", cal_names(0, 1, 0));
+  zxv_export("month_name", cal_names(1, 0, 0));
+  zxv_export("month_abbr", cal_names(1, 1, 0));
+  zxv_export("weekheader", zxv_bind(format_method, zx_list(text, HEADER, 0, 1)));
+  zxv_export("month", zxv_bind(format_method, zx_list(text, MONTH_TABLE, 0, 1)));
+  zxv_export("calendar", zxv_bind(format_method, zx_list(text, YEAR_TABLE, 0, 1)));
+  zxv_export("prmonth", zxv_bind(format_method, zx_list(text, MONTH_TABLE, 1, 1)));
+  zxv_export("prcal", zxv_bind(format_method, zx_list(text, YEAR_TABLE, 1, 1)));
+  zxv_export("Calendar", zxv_bind(new_calendar, zx(0)));
   zxv_export("MONDAY", zx(0));
   zxv_export("TUESDAY", zx(1));
   zxv_export("WEDNESDAY", zx(2));
