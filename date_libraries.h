@@ -15,17 +15,13 @@ static int calendar_field(Value obj, const char *key, int fallback) {
   return (int)x;
 }
 
-static Value relative_ctor(Value ctx, Value args) {
-  Value kw;
-  if (py_split_args(args, &kw)) {
-    py_throw("TypeError", "expected calendar keywords");
-  }
-  Value delta = py_absent(kw) ? zx_object() : kw;
-  zx_set(delta, "$relative", zx_bool(1));
-  return delta;
-}
+#include "dateutil_relative.h"
 
 static Value apply_relative(Value self, Value delta, int sign) {
+  int relative = zx_truth(zx_get(delta, "$relative"));
+  if (relative) {
+    delta = du_normalized(delta, zx_array());
+  }
   int y = calendar_field(delta, "year", calendar_field(self, "year", 0));
   int m = calendar_field(delta, "month", calendar_field(self, "month", 0));
   int d = calendar_field(delta, "day", calendar_field(self, "day", 0));
@@ -42,7 +38,7 @@ static Value apply_relative(Value self, Value delta, int sign) {
     d = last;
   }
   check_date(y, m, d);
-  long long days = sign * (7LL * calendar_field(delta, "weeks", 0) +
+  long long days = sign * (7LL * (relative ? 0 : calendar_field(delta, "weeks", 0)) +
                            calendar_field(delta, "days", 0));
   if (m > 2 && ziran_is_leap_year(y)) {
     days += calendar_field(delta, "leapdays", 0);
@@ -72,11 +68,18 @@ static Value apply_relative(Value self, Value delta, int sign) {
   checked_ordinal(ord, &y, &m, &d);
   Value weekday = zx_get(delta, "weekday");
   if (!py_absent(weekday)) {
-    int target = calendar_field(delta, "weekday", 0);
+    int number = zx_equal(zxv_typeof(weekday), "number");
+    int target = calendar_field(number ? delta : weekday, "weekday", 0);
+    int nth = number ? 1 : calendar_field(weekday, "n", 1);
     if (target < 0 || target > 6) {
       py_throw("ValueError", "invalid weekday");
     }
-    checked_ordinal(ord + (target - ziran_weekday_of(y, m, d) + 7) % 7, &y, &m, &d);
+    int direction = nth < 0 ? -1 : 1;
+    long long distance = (direction * (target - ziran_weekday_of(y, m, d)) + 7) % 7;
+    if (nth) {
+      distance += 7LL * (nth * direction - 1);
+    }
+    checked_ordinal(ord + direction * distance, &y, &m, &d);
   }
   if (!timed) {
     return make_date(y, m, d);
