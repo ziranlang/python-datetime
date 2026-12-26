@@ -6,7 +6,7 @@
   "dependencies": {
     "ziran/python": "7e8288903fc81655bc4d409a2946b3a7fbc45b9e",
     "ziran/python-codecs": "3ee25726e4cef6d7336fe82e00b06d5c616ac829",
-    "ziran/time": "3c3536df907e8d25736bb3f279f9fdc40c7947c9"
+    "ziran/time": "14c97c407d294928dc721dc21b80719b06a9a8d5"
   },
   "entries": {
     "zoneinfo": {
@@ -22,7 +22,6 @@
       "kind": "library"
     }
   },
-  "hosts": { "native": "native.json" },
   "assets": [
     "LICENSE"
   ]

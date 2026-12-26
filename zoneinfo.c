@@ -1,6 +1,10 @@
 #include "../python/py_common.h"
 #include <zx.h>
-#include "zoneinfo_tzif.h"
+#include "../time/tzif.h"
+
+static void invalid_zone(void) {
+  py_throw("ValueError", "Invalid TZif file");
+}
 
 static Value cache, zone_class, missing_class;
 
@@ -102,7 +106,7 @@ static Value make_zone(Value mode, Value args) {
     if (cached && !py_absent(zxv_get(cache, key))) {
       return zxv_get(cache, key);
     }
-    data = zxv_call1(zxv_native("python-datetime.zoneFile"), key);
+    data = zxv_call1(zxv_native("time.zoneFile"), key);
     if (py_absent(data)) {
       zxv_throw(
           missing(zx_null(), zx_list(zx_join("No time zone found with key ", key))));
