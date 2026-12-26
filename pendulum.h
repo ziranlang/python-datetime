@@ -1,0 +1,316 @@
+#include "calendar_types.h"
+static Value pendulum_wrap(Value obj);
+static int pendulum_week_start, pendulum_week_end;
+
+static int pendulum_week_index(Value value) {
+  double index = zx_number(calendar_payload(value));
+  if (!(index >= 0 && index <= 6 && floor(index) == index)) {
+    py_throw("ValueError", "invalid weekday");
+  }
+  return (int)index;
+}
+
+
+static Value pendulum_shift(Value ctx, Value args) {
+  Value self = zx_get(ctx, 0), kw;
+  size_t n = py_split_args(args, &kw);
+  const char *units[] = {"years", "months",  "weeks",   "days",
+                         "hours", "minutes", "seconds", "microseconds"};
+  int count = zx_truth(zx_get(self, "_dt")) ? 8 : 4;
+  Value delta = zx_object();
+  if (n > count) {
+    py_throw("TypeError", "too many arguments");
+  }
+  for (int i = 0; i < count; i++) {
+    zx_set(delta, units[i], py_arg(args, n, i, kw, units[i], zx(0)));
+  }
+  return pendulum_wrap(apply_relative(self, delta, zx_number(zx_get(ctx, 1))));
+}
+
+static Value pendulum_boundary(Value ctx, Value args) {
+  Value self = zx_get(ctx, 0), unit = zx_get(args, 0), delta = zx_object();
+  int end = zx_truth(zx_get(ctx, 1)), timed = zx_truth(zx_get(self, "_dt"));
+  int years = zx_equal(unit, "decade") ? 10 : zx_equal(unit, "century") ? 100 : 0;
+  if (years || zx_equal(unit, "year")) {
+    if (years) {
+      int base = years == 100;
+      int y = calendar_field(self, "year", 1);
+      zx_set(delta, "year", (y - base) / years * years + base + (end ? years - 1 : 0));
+    }
+    zx_set(delta, "month", end ? 12 : 1);
+  } else if (zx_equal(unit, "week")) {
+    int day = zx_number(date_weekday(self, args));
+    int distance = end ? (pendulum_week_end - day + 7) % 7
+                       : -((day - pendulum_week_start + 7) % 7);
+    zx_set(delta, "days", distance);
+  } else if (!zx_equal(unit, "month") && !zx_equal(unit, "day") &&
+             !(timed && (zx_equal(unit, "hour") || zx_equal(unit, "minute") ||
+                         zx_equal(unit, "second")))) {
+    py_throw("ValueError", "invalid boundary unit");
+  }
+  if (zx_equal(unit, "month") || years || zx_equal(unit, "year")) {
+    zx_set(delta, "day", end ? 31 : 1);
+  }
+  if (timed) {
+    if (!zx_equal(unit, "hour") && !zx_equal(unit, "minute") &&
+        !zx_equal(unit, "second")) {
+      zx_set(delta, "hour", end ? 23 : 0);
+    }
+    if (!zx_equal(unit, "minute") && !zx_equal(unit, "second")) {
+      zx_set(delta, "minute", end ? 59 : 0);
+    }
+    if (!zx_equal(unit, "second")) {
+      zx_set(delta, "second", end ? 59 : 0);
+    }
+    zx_set(delta, "microsecond", end ? 999999 : 0);
+  }
+  return pendulum_wrap(apply_relative(self, delta, 1));
+}
+
+static Value pendulum_format(Value self, Value args) {
+  size_t len;
+  char *fmt = py_cstr(zx_get(args, 0), &len);
+  char *out = malloc(len * 2 + 1);
+  size_t pos = 0;
+  const char *tokens[] = {"YYYY", "YY", "MM", "DD", "HH", "mm", "ss"};
+  for (size_t i = 0; i < len;) {
+    int k = 0;
+    while (k < 7 && strncmp(fmt + i, tokens[k], strlen(tokens[k]))) {
+      k++;
+    }
+    if (k < 7) {
+      out[pos++] = '%';
+      out[pos++] = "YymdHMS"[k];
+      i += strlen(tokens[k]);
+    } else {
+      if (fmt[i] == '%') {
+        out[pos++] = '%';
+      }
+      out[pos++] = fmt[i++];
+    }
+  }
+  out[pos] = 0;
+  Value a = zx_list(zxv_string(out));
+  free(out);
+  free(fmt);
+  if (zx_truth(zx_get(self, "_time"))) {
+    return time_strftime(self, a);
+  }
+  return zx_truth(zx_get(self, "_dt")) ? dt_strftime(self, a) : date_strftime(self, a);
+}
+
+static Value pendulum_year_test(Value context, Value args) {
+  int year = zx_number(zx_get(context, 0));
+  if (zx_truth(zx_get(context, 1))) {
+    int iy, iw, id;
+    iso_calendar_of(year, 12, 28, &iy, &iw, &id);
+    return zx_bool(iw == 53);
+  }
+  return zx_bool(ziran_is_leap_year(year));
+}
+
+static Value pendulum_same(Value context, Value args) {
+  Value self = zx_get(context, 0), kw;
+  size_t n = py_split_args(args, &kw);
+  int anniversary = zx_truth(zx_get(context, 1));
+  Value other = anniversary ? py_arg(args, n, 0, kw, "dt", zx_null())
+                            : py_require_arg(args, n, 0, kw, "dt");
+  if (anniversary && py_absent(other)) {
+    other = date_today(zx_null(), zx_array());
+  }
+  return zx_bool(
+      (anniversary || zx_equal(zx_get(self, "year"), zx_get(other, "year"))) &&
+      zx_equal(zx_get(self, "month"), zx_get(other, "month")) &&
+      zx_equal(zx_get(self, "day"), zx_get(other, "day")));
+}
+
+static Value pendulum_clock_text(Value context, Value args) {
+  return dt_strftime(zx_get(context, 0), zx_list(zx_get(context, 1)));
+}
+
+static Value pendulum_naive(Value self, Value args) {
+  Value local = dt_replace(self, zx_array());
+  zx_set(local, "tzinfo", zx_null());
+  return pendulum_wrap(local);
+}
+
+static void pendulum_clock_properties(Value obj) {
+  Value zone = zx_get(obj, "tzinfo");
+  long long local = dt_to_epoch_us(obj), utc = local;
+  int aware = utc_shift(obj, &utc);
+  Value offset = aware ? zxv_number((double)(local - utc) / 1000000) : zx_null();
+  zx_set(obj, "tz", zone);
+  zx_set(obj, "timezone", zone);
+  zx_set(obj, "timezone_name", get_zone_info(zx_list(obj, "tzname"), zx_undefined()));
+  zx_set(obj, "offset", offset);
+  zx_set(obj, "offset_hours", aware ? zxv_number(zx_number(offset) / 3600) : zx_null());
+  zx_set(obj, "get_offset", zxv_bind(calendar_constant, offset));
+  zx_set(obj, "is_utc", zxv_bind(calendar_constant, zx_bool(aware && utc == local)));
+  zx_set(obj, "naive", zxv_bind(pendulum_naive, obj));
+  zx_set(obj, "float_timestamp", zxv_number((double)utc / 1000000));
+  zx_set(obj, "int_timestamp", zxv_number(utc / 1000000 - (utc % 1000000 < 0)));
+  zx_set(obj, "to_time_string",
+         zxv_bind(pendulum_clock_text, zx_list(obj, "%H:%M:%S")));
+  zx_set(obj, "to_datetime_string",
+         zxv_bind(pendulum_clock_text, zx_list(obj, "%Y-%m-%d %H:%M:%S")));
+}
+
+static Value pendulum_wrap(Value obj) {
+  int y = calendar_field(obj, "year", 0), m = calendar_field(obj, "month", 0),
+      d = calendar_field(obj, "day", 0);
+  zx_set(obj, "add", zxv_bind(pendulum_shift, zx_list(obj, 1)));
+  zx_set(obj, "subtract", zxv_bind(pendulum_shift, zx_list(obj, -1)));
+  zx_set(obj, "start_of", zxv_bind(pendulum_boundary, zx_list(obj, 0)));
+  zx_set(obj, "end_of", zxv_bind(pendulum_boundary, zx_list(obj, 1)));
+  zx_set(obj, "format", zxv_bind(pendulum_format, obj));
+  zx_set(obj, "to_date_string", zxv_bind(date_isoformat, obj));
+  zx_set(obj, "for_json", zx_get(obj, "isoformat"));
+  zx_set(obj, "days_in_month", ziran_days_in_month(y, m));
+  zx_set(obj, "day_of_year", ziran_days_before_month(y, m) + d);
+  zx_set(obj, "quarter", (m - 1) / 3 + 1);
+  int iy, iw, id;
+  iso_calendar_of(y, m, d, &iy, &iw, &id);
+  zx_set(obj, "week_of_year", iw);
+  zx_set(obj, "week_of_month", (d + ziran_weekday_of(y, m, 1) + 6) / 7);
+  zx_set(obj, "day_of_week", id - 1);
+  zx_set(obj, "is_long_year", zxv_bind(pendulum_year_test, zx_list(y, 1)));
+  zx_set(obj, "is_leap_year", zxv_bind(pendulum_year_test, zx_list(y, 0)));
+  zx_set(obj, "is_same_day", zxv_bind(pendulum_same, zx_list(obj, 0)));
+  Value anniversary = zxv_bind(pendulum_same, zx_list(obj, 1));
+  zx_set(obj, "is_birthday", anniversary);
+  zx_set(obj, "is_anniversary", anniversary);
+  if (zx_truth(zx_get(obj, "_dt"))) {
+    pendulum_clock_properties(obj);
+  }
+  return obj;
+}
+
+static Value pendulum_date(Value ctx, Value args) {
+  return pendulum_wrap(date_ctor(ctx, args));
+}
+
+static Value pendulum_datetime(Value utc, Value args) {
+  Value kw;
+  size_t n = py_split_args(args, &kw);
+  Value tz = py_arg(args, n, 7, kw, "tz", utc);
+  Value obj = dt_ctor(utc, args);
+  zx_set(obj, "tzinfo", zx_equal(tz, "UTC") ? utc : tz);
+  with_fold(obj, py_arg(args, n, 8, kw, "fold", zx(1)));
+  return pendulum_wrap(obj);
+}
+
+static Value pendulum_parse(Value utc, Value args) {
+  Value obj = dt_fromisoformat(utc, args);
+  if (py_absent(zx_get(obj, "tzinfo"))) {
+    zx_set(obj, "tzinfo", utc);
+  }
+  return pendulum_wrap(obj);
+}
+
+static Value pendulum_timestamp(Value utc, Value args) {
+  return pendulum_wrap(dt_fromtimestamp(utc, zx_list(zx_get(args, 0), utc)));
+}
+
+static Value pendulum_wrap_time(Value obj);
+
+static Value pendulum_time_shift(Value context, Value args) {
+  Value self = zx_get(context, 0), kw;
+  size_t n = py_split_args(args, &kw);
+  int direction = zx_number(zx_get(context, 1));
+  long long delta = 0;
+  if (zx_truth(zx_get(context, 2))) {
+    Value td = py_require_arg(args, n, 0, kw, "delta");
+    if (!zx_truth(zx_get(td, "_td")) || zx_number(zx_get(td, "days")) != 0) {
+      py_throw("TypeError", "expected a timedelta without days");
+    }
+    delta = td_total_us(td);
+  } else {
+    const char *fields[] = {"hours", "minutes", "seconds", "microseconds"};
+    const int scales[] = {24, 1440, 86400, 0};
+    const double units[] = {3600000000.0, 60000000, 1000000, 1};
+    double total = 0;
+    for (int i = 0; i < 4; i++) {
+      double amount = zx_number(py_arg(args, n, i, kw, fields[i], zx(0)));
+      if (!isfinite(amount)) {
+        py_throw("ValueError", "invalid time increment");
+      }
+      total += fmod(amount, scales[i] ? scales[i] : 86400000000.0) * units[i];
+    }
+    delta = llround(total);
+  }
+  long long clock = (time_us(self) + direction * delta) % 86400000000LL;
+  if (clock < 0) {
+    clock += 86400000000LL;
+  }
+  return pendulum_wrap_time(make_time(clock / 3600000000LL, clock / 60000000 % 60,
+                                      clock / 1000000 % 60, clock % 1000000,
+                                      zx_null()));
+}
+
+static Value pendulum_time_replace(Value self, Value args) {
+  return pendulum_wrap_time(time_replace(self, args));
+}
+
+static Value pendulum_wrap_time(Value obj) {
+  zx_set(obj, "add", zxv_bind(pendulum_time_shift, zx_list(obj, 1, 0)));
+  zx_set(obj, "subtract", zxv_bind(pendulum_time_shift, zx_list(obj, -1, 0)));
+  zx_set(obj, "add_timedelta", zxv_bind(pendulum_time_shift, zx_list(obj, 1, 1)));
+  zx_set(obj, "subtract_timedelta", zxv_bind(pendulum_time_shift, zx_list(obj, -1, 1)));
+  zx_set(obj, "replace", zxv_bind(pendulum_time_replace, obj));
+  zx_set(obj, "format", zxv_bind(pendulum_format, obj));
+  zx_set(obj, "for_json", zx_get(obj, "isoformat"));
+  return obj;
+}
+
+static Value pendulum_time(Value ctx, Value args) {
+  return pendulum_wrap_time(time_ctor(ctx, args));
+}
+
+static Value pendulum_time_parse(Value ctx, Value args) {
+  return pendulum_wrap_time(time_parse(ctx, args));
+}
+
+static Value pendulum_direct_datetime(Value ctx, Value args) {
+  return pendulum_wrap(dt_ctor(ctx, args));
+}
+
+static Value pendulum_ordinal(Value dt, Value args) {
+  return pendulum_wrap(zx_truth(dt) ? dt_ordinal(dt, args)
+                                    : date_fromordinal(dt, args));
+}
+
+static Value pendulum_week(Value dt, Value args) {
+  return pendulum_wrap(from_week(dt, args));
+}
+
+static Value pendulum_iso(Value dt, Value args) {
+  return pendulum_wrap(zx_truth(dt) ? dt_fromisoformat(dt, args)
+                                    : date_fromisoformat(dt, args));
+}
+
+static void pendulum_constructors(Value type, int datetime) {
+  zx_set(type, "fromordinal", zxv_bind(pendulum_ordinal, zx_bool(datetime)));
+  zx_set(type, "fromisocalendar", zxv_bind(pendulum_week, zx_bool(datetime)));
+  zx_set(type, "fromisoformat", zxv_bind(pendulum_iso, zx_bool(datetime)));
+}
+
+#include "pendulum_week.h"
+
+static Value pendulum_module(Value utc) {
+  Value date = zxv_bind(pendulum_date, utc), dt = zxv_bind(pendulum_datetime, utc);
+  Value datetime = zxv_bind(pendulum_direct_datetime, utc);
+  pendulum_constructors(datetime, 1);
+  pendulum_constructors(date, 0);
+  Value time = zxv_bind(pendulum_time, utc);
+  zx_set(time, "fromisoformat", zxv_bind(pendulum_time_parse, utc));
+  zx_set(time, "min", pendulum_wrap_time(make_time(0, 0, 0, 0, zx_null())));
+  zx_set(time, "max", pendulum_wrap_time(make_time(23, 59, 59, 999999, zx_null())));
+  zx_set(time, "resolution", make_timedelta_us(1));
+  Value module =
+      zx_props("time", time, "Time", time, "date", date, "datetime", dt, "DateTime",
+               datetime, "naive", zxv_bind(pendulum_datetime, zx_null()), "Date", date,
+               "parse", zxv_bind(pendulum_parse, utc), "from_timestamp",
+               zxv_bind(pendulum_timestamp, utc), "UTC", utc);
+  pendulum_week_install(module);
+  return module;
+}
