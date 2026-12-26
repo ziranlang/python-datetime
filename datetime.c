@@ -1570,8 +1570,8 @@ static void zx_module_init(void) {
   zxv_export("tzinfo", base);
   zx_value utc = make_timezone(make_timedelta_us(0), zxv_string("UTC"));
   zx_set(utc, "$type", base);
-  zxv_export("_dateutil", dateutil_module(utc));
-  zxv_export("_pendulum", pendulum_module(utc));
+  zxv_export_optional("_dateutil", dateutil_module(utc));
+  zxv_export_optional("_pendulum", pendulum_module(utc));
   zx_value tz_fn = zxv_bind(timezone_ctor, base);
   zx_set(tz_fn, "__base__", base);
   zx_set(tz_fn, "min", make_timezone(make_timedelta_us(-86340000000LL), zx_null()));
