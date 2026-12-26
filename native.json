@@ -1,0 +1,7 @@
+{
+  "register": "zx_zoneinfo_register",
+  "native": { "sources": ["zoneinfo-host.c"] },
+  "windows": { "sources": ["zoneinfo-host.c"] },
+  "android": { "sources": ["zoneinfo-host.c"] },
+  "web": { "sources": ["zoneinfo-host.c"] }
+}
