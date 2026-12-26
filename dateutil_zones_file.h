@@ -48,8 +48,15 @@ static Value du_file_zone(Value data, Value filename, int local) {
   load_tzif(zone, data);
   if (local) {
     double now = zxv_now() / 1000;
-    zx_set(zone, "_localFixed",
-           zone_offset(&zone, now) == zone_offset(&zone, now - 182 * 86400));
+    /* tzlocal snapshots the current standard and daylight offsets. With
+     * no daylight saving it uses today's standard offset for every year. */
+    if (zone_offset(&zone, now) == zone_offset(&zone, now - 182 * 86400)) {
+      Value current = type_at(zone, now);
+      zx_set(zone, "_localFixed", zx_bool(1));
+      zx_set(zone, "at", zx_array());
+      zx_set(zone, "standard", current);
+      zx_set(zone, "summer", zx_null());
+    }
   }
   const char *methods[] = {"utcoffset", "dst", "tzname", "fromutc", "is_ambiguous"};
   for (int i = 0; i < 5; i++) {
@@ -87,23 +94,32 @@ static Value du_tzfile(Value ctx, Value args) {
   Value f = py_require_arg(args, n, 0, kw, "fileobj"),
         name = py_arg(args, n, 1, kw, "filename", zx_null()), data;
   if (zxv_is_string(f)) {
-    data = zxv_call1(zxv_native("time.zoneFile"), du_zone_key(f));
-    if (py_absent(data)) {
-      py_throw("FileNotFoundError", "No such zone file");
+    name = f;
+    Value key = du_zone_key(f);
+    if (!zx_equal(key, f)) {
+      data = zxv_call1(zxv_native("time.zoneFile"), key);
+      if (py_absent(data)) {
+        py_throw("FileNotFoundError", "No such zone file");
+      }
+      return du_file_zone(data, name, 0);
     }
-    if (py_absent(name)) {
-      name = f;
-    }
+    Value file =
+        zxv_call2(zxv_import("ziran/python/builtin_io.c", "open"), f, zx("rb"));
+    data = zxv_method0(file, "read");
+    zxv_method0(file, "close");
   } else {
     data = zxv_method0(f, "read");
     if (py_absent(name)) {
       name = zx_get(f, "name");
+      if (py_absent(name)) {
+        name = calendar_repr(f);
+      }
     }
   }
   return du_file_zone(data, name, 0);
 }
 
-static Value du_lookup(Value ctx, Value args) {
+static Value du_zone_lookup(Value ctx, Value args) {
   Value kw;
   size_t n = py_split_args(args, &kw);
   Value name = py_arg(args, n, 0, kw, "name", zx_null());

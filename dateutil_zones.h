@@ -1,5 +1,6 @@
 #include "dateutil_zones_file.h"
 #include "dateutil_zones_ical.h"
+#include "dateutil_zones_rules.h"
 
 static Value du_enfold(Value ctx, Value args) {
   Value kw;
@@ -32,10 +33,11 @@ static Value du_wall_check(Value op, Value args) {
       return zxv_method1(zone, "is_ambiguous", dt);
     }
     Value b = with_fold(epoch_us_to_dt(wall, zone), zx(1));
-    return zx_bool(td_total_us(zxv_method1(zone, "utcoffset", a)) !=
-                       td_total_us(zxv_method1(zone, "utcoffset", b)) ||
-                   td_total_us(zxv_method1(zone, "dst", a)) !=
-                       td_total_us(zxv_method1(zone, "dst", b)));
+    Value da = zxv_method1(zone, "dst", a), db = zxv_method1(zone, "dst", b);
+    int different = py_absent(da) || py_absent(db) ? py_absent(da) != py_absent(db)
+                                                   : td_total_us(da) != td_total_us(db);
+    return zx_bool(different || td_total_us(zxv_method1(zone, "utcoffset", a)) !=
+                                    td_total_us(zxv_method1(zone, "utcoffset", b)));
   }
   long long utc = wall - td_total_us(zxv_method1(zone, "utcoffset", a));
   Value back = zxv_method1(zone, "fromutc", epoch_us_to_dt(utc, zone));
@@ -90,10 +92,12 @@ static Value du_db_instance(Value state, Value args) {
 
 static void du_zones(Value tz, Value zoneinfo) {
   du_ical_install(tz);
+  du_rules_install(tz);
   Value lookup = zx_props("tz", tz, "cache", zx_object());
-  zx_set(tz, "gettz", zxv_bind(du_lookup, lookup));
+  zx_set(tz, "gettz", zxv_bind(du_zone_lookup, lookup));
   zx_set(tz, "tzfile", zxv_bind(du_tzfile, tz));
-  zx_set(tz, "tzlocal", zxv_bind(du_lookup, zx_props("tz", tz, "local", zx_bool(1))));
+  zx_set(tz, "tzlocal",
+         zxv_bind(du_zone_lookup, zx_props("tz", tz, "local", zx_bool(1))));
   zx_set(tz, "tzwin", zx_null());
   zx_set(tz, "tzwinlocal", zx_null());
   zx_set(tz, "enfold", zxv_bind(du_enfold, tz));
