@@ -168,24 +168,17 @@ static Value pz_list(Value ctx, Value args) {
   (void)ctx;
   (void)args;
   if (py_absent(pz_names)) {
-    pz_names = zxv_new_set(zxv_locale(6, zx_list(3)));
+    pz_names = zxv_new_set(zx_array());
     zx_method(pz_names, "add", "UTC");
-    /* The locale database lists canonical IDs. The IANA source index also
-     * includes links such as US/Eastern and the Etc fixed-offset zones. */
-    Value index = zxv_call2(zxv_native("process.readText"),
-                            zx("/usr/share/zoneinfo/tzdata.zi"), zx(1048576));
-    if (zxv_is_string(index)) {
-      Value lines = zx_method(index, "split", "\n");
-      for (int i = 0; i < zx_length(lines); i++) {
-        Value line = zx_get(lines, i);
-        if (zx_length(line) < 3) {
-          continue;
-        }
-        int tag = zx_char_code(line, 0);
-        if ((tag == 'L' || tag == 'Z') && zx_char_code(line, 1) == ' ') {
-          Value parts = zx_method(line, "split", " ");
-          zx_method(pz_names, "add", zx_get(parts, tag == 'L' ? 2 : 1));
-        }
+/* IANA links may be omitted by the host. Check availability through
+ * the same TZif provider used for opening a named timezone. */
+#include "pendulum_zone_names.h"
+    Value names = zx_method(zxv_string(identifiers), "split", " ");
+    zxv_append(names, zx("localtime"));
+    for (int i = 0; i < zx_length(names); i++) {
+      Value key = zx_get(names, i);
+      if (!py_absent(zxv_call1(zxv_native("time.zoneFile"), key))) {
+        zx_method(pz_names, "add", key);
       }
     }
   }

@@ -73,37 +73,9 @@ static Value pendulum_boundary(Value ctx, Value args) {
   return pendulum_wrap(apply_relative(self, delta, 1));
 }
 
-static Value pendulum_format(Value self, Value args) {
-  size_t len;
-  char *fmt = py_cstr(zx_get(args, 0), &len);
-  char *out = malloc(len * 2 + 1);
-  size_t pos = 0;
-  const char *tokens[] = {"YYYY", "YY", "MM", "DD", "HH", "mm", "ss"};
-  for (size_t i = 0; i < len;) {
-    int k = 0;
-    while (k < 7 && strncmp(fmt + i, tokens[k], strlen(tokens[k]))) {
-      k++;
-    }
-    if (k < 7) {
-      out[pos++] = '%';
-      out[pos++] = "YymdHMS"[k];
-      i += strlen(tokens[k]);
-    } else {
-      if (fmt[i] == '%') {
-        out[pos++] = '%';
-      }
-      out[pos++] = fmt[i++];
-    }
-  }
-  out[pos] = 0;
-  Value a = zx_list(zxv_string(out));
-  free(out);
-  free(fmt);
-  if (zx_truth(zx_get(self, "_time"))) {
-    return time_strftime(self, a);
-  }
-  return zx_truth(zx_get(self, "_dt")) ? dt_strftime(self, a) : date_strftime(self, a);
-}
+static Value pendulum_language;
+static Value pendulum_format(Value self, Value args);
+static void pendulum_strings(Value obj);
 
 static Value pendulum_year_test(Value context, Value args) {
   int year = zx_number(zx_get(context, 0));
@@ -163,6 +135,7 @@ static void pendulum_clock_properties(Value obj) {
 
 static Value pendulum_wrap(Value obj) {
   pendulum_clock_attach(obj);
+  pendulum_strings(obj);
   int y = calendar_field(obj, "year", 0), m = calendar_field(obj, "month", 0),
       d = calendar_field(obj, "day", 0);
   zx_set(obj, "add", zxv_bind(pendulum_shift, zx_list(obj, 1)));
@@ -311,6 +284,7 @@ static void pendulum_constructors(Value type, int datetime) {
 #include "pendulum_week.h"
 #include "pendulum_construction.h"
 #include "pendulum_clock.h"
+#include "pendulum_format.h"
 
 static Value pendulum_module(Value utc) {
   Value date = zxv_bind(pendulum_date, utc), dt = zxv_bind(pendulum_datetime, utc);
@@ -330,6 +304,7 @@ static Value pendulum_module(Value utc) {
   pendulum_week_install(module);
   pendulum_zones_install(module);
   pendulum_duration_install(module);
+  pendulum_format_install(module);
   pendulum_clock_install(module);
   pendulum_factories(module);
   return module;

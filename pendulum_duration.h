@@ -7,7 +7,10 @@ static const long long pd_day = 86400000000LL;
 
 static int pd_language(Value locale) {
   if (py_absent(locale)) {
-    return 0;
+    locale = pendulum_language;
+  }
+  if (!zxv_is_string(locale)) {
+    locale = zx_get(locale, "_locale");
   }
   Value lang = zxv_units(locale, 0, 2);
   if (zx_equal(lang, zx("fr"))) {
@@ -17,7 +20,7 @@ static int pd_language(Value locale) {
     return 2;
   }
   if (!zx_equal(lang, zx("en"))) {
-    py_throw("ValueError", "Unsupported duration locale");
+    py_throw("ValueError", "Unsupported Pendulum locale");
   }
   return 0;
 }
