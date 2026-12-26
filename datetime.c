@@ -1367,12 +1367,22 @@ static zx_value dt_strptime(zx_value ctx, zx_value args) {
 }
 
 static Value tz_fromutc(Value self, Value args) {
+  Value keywords;
+  size_t count = py_split_args(args, &keywords);
+  Value owner = zx_truth(zx_get(self, "_tz")) ? zx("timezone") : zx("tzinfo");
+  if (!py_absent(keywords) && zx_length(zxv_keys(keywords))) {
+    py_throw_val("TypeError", zx_join(owner, ".fromutc() takes no keyword arguments"));
+  }
+  if (count != 1) {
+    py_throw_val("TypeError", zx_join(owner, ".fromutc() takes exactly one argument (",
+                                      py_digits(count), " given)"));
+  }
   Value t = zx_get(args, 0);
-  if (!zx_truth(zx_get(t, "_dt"))) {
-    py_throw("TypeError", "fromutc requires a datetime");
+  if (py_absent(t) || !zx_truth(zx_get(t, "_dt"))) {
+    py_throw("TypeError", "fromutc: argument must be a datetime");
   }
   if (!zx_equal(zx_get(t, "tzinfo"), self)) {
-    py_throw("ValueError", "fromutc requires matching tzinfo");
+    py_throw("ValueError", "fromutc: dt.tzinfo is not self");
   }
   if (zx_truth(zx_get(self, "_tz"))) {
     return epoch_us_to_dt(dt_to_epoch_us(t) + td_total_us(zx_get(self, "_offset")),
