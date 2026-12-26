@@ -158,21 +158,6 @@ static Value calendar_from_bytes(Value ctx, Value args) {
   return calendar_lookup(ctx, zx(number));
 }
 
-static Value calendar_equals(Value value, Value args) {
-  Value other = calendar_payload(zx_get(args, 0));
-  return zx_bool(py_is_real(other) && zx_number(other) == zx_number(value));
-}
-
-static Value calendar_offset(Value context, Value args) {
-  Value other = calendar_payload(zx_get(args, 0));
-  if (!py_is_real(other)) {
-    py_throw("TypeError", "expected numeric calendar offset");
-  }
-  double value = zx_number(zx_get(context, 0)), delta = zx_number(other);
-  int op = (int)zx_number(zx_get(context, 1));
-  return zx(op == 0 ? value + delta : op == 1 ? value - delta : delta - value);
-}
-
 static Value calendar_members(Value members, Value args) {
   (void)args;
   return py_list_iterator(members);
@@ -186,13 +171,15 @@ static Value calendar_register_enum(const char *name, const char *const *names,
   zx_set(type, "__name__", name);
   zx_set(type, "__module__", "calendar");
   zx_set(type, "$enum", "enum");
+  zx_set(type, "$integers", zx_bool(1));
   zx_set(type, "__iter__", zxv_bind(calendar_members, members));
   zx_set(type, "__len__", zxv_bind(calendar_constant, zx(count)));
   zx_set(type, "from_bytes", zxv_bind(calendar_from_bytes, ctx));
   for (int i = 0; i < count; i++) {
     Value number = zx(i + first);
-    Value member = zx_props("$type", type, "$calendarMember", zx_bool(1), "$value",
-                            number, "name", names[i], "value", number);
+    Value member =
+        zx_props("$type", type, "$calendarMember", zx_bool(1), "$value", number,
+                 "_value_", number, "name", names[i], "value", number);
     zx_set(member, "real", number);
     zx_set(member, "imag", 0);
     zx_set(member, "numerator", number);
@@ -201,12 +188,6 @@ static Value calendar_register_enum(const char *name, const char *const *names,
            zxv_bind(calendar_constant, zx_join("calendar.", names[i])));
     zx_set(member, "__str__", zxv_bind(calendar_constant, zxv_to_string(number)));
     zx_set(member, "__bool__", zxv_bind(calendar_constant, zx_bool(i + first != 0)));
-    zx_set(member, "__eq__", zxv_bind(calendar_equals, number));
-    Value add = zxv_bind(calendar_offset, zx_list(number, 0));
-    zx_set(member, "__add__", add);
-    zx_set(member, "__radd__", add);
-    zx_set(member, "__sub__", zxv_bind(calendar_offset, zx_list(number, 1)));
-    zx_set(member, "__rsub__", zxv_bind(calendar_offset, zx_list(number, 2)));
     Value integer = zxv_bind(calendar_constant, number);
     zx_set(member, "__int__", integer);
     zx_set(member, "__index__", integer);

@@ -15,25 +15,25 @@ export declare function setfirstweekday(...args: any[]): any;
 
 export declare function firstweekday(...args: any[]): any;
 
-export declare const DECEMBER: number;
-export declare const NOVEMBER: number;
-export declare const OCTOBER: number;
-export declare const SEPTEMBER: number;
-export declare const AUGUST: number;
-export declare const JULY: number;
-export declare const JUNE: number;
-export declare const MAY: number;
-export declare const APRIL: number;
-export declare const MARCH: number;
-export declare const FEBRUARY: number;
-export declare const JANUARY: number;
-export declare const SUNDAY: number;
-export declare const SATURDAY: number;
-export declare const FRIDAY: number;
-export declare const THURSDAY: number;
-export declare const WEDNESDAY: number;
-export declare const TUESDAY: number;
-export declare const MONDAY: number;
+export declare const DECEMBER: any;
+export declare const NOVEMBER: any;
+export declare const OCTOBER: any;
+export declare const SEPTEMBER: any;
+export declare const AUGUST: any;
+export declare const JULY: any;
+export declare const JUNE: any;
+export declare const MAY: any;
+export declare const APRIL: any;
+export declare const MARCH: any;
+export declare const FEBRUARY: any;
+export declare const JANUARY: any;
+export declare const SUNDAY: any;
+export declare const SATURDAY: any;
+export declare const FRIDAY: any;
+export declare const THURSDAY: any;
+export declare const WEDNESDAY: any;
+export declare const TUESDAY: any;
+export declare const MONDAY: any;
 
 export declare function Calendar(...args: any[]): any;
 

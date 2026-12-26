@@ -104,11 +104,21 @@ static Value calendar_month(Value mode, Value args) {
 
 #include "calendar_format.h"
 
+static Value calendar_setattr(Value cal, Value args) {
+  Value key = zx_get(args, 0), value = zx_get(args, 1);
+  if (zx_equal(key, "firstweekday")) {
+    value = zx(normalized_weekday(integer_arg(args, 1)));
+  }
+  zx_set(cal, key, value);
+  return zx_null();
+}
+
 static Value new_calendar(Value kind, Value args) {
   static const char *const names[] = {"firstweekday", "locale"};
   cal_signature(args, names, 0, zx_number(kind) > 2 ? 2 : 1);
   int base = cal_int(args, 0, "firstweekday", 0);
-  Value cal = zx_props("firstweekday", (base % 7 + 7) % 7);
+  Value cal = zx_props("firstweekday", normalized_weekday(base));
+  zx_set(cal, "__setattr__", zxv_bind(calendar_setattr, cal));
   bind_grid(cal);
   int style = (int)zx_number(kind);
   if (style) {
@@ -151,25 +161,25 @@ static void zx_module_init(void) {
   zxv_export("prmonth", zxv_bind(format_method, zx_list(text, MONTH_TABLE, 1, 1)));
   zxv_export("prcal", zxv_bind(format_method, zx_list(text, YEAR_TABLE, 1, 1)));
   zxv_export("Calendar", zxv_bind(new_calendar, zx(0)));
-  zxv_export("MONDAY", zx(0));
-  zxv_export("TUESDAY", zx(1));
-  zxv_export("WEDNESDAY", zx(2));
-  zxv_export("THURSDAY", zx(3));
-  zxv_export("FRIDAY", zx(4));
-  zxv_export("SATURDAY", zx(5));
-  zxv_export("SUNDAY", zx(6));
-  zxv_export("JANUARY", zx(1));
-  zxv_export("FEBRUARY", zx(2));
-  zxv_export("MARCH", zx(3));
-  zxv_export("APRIL", zx(4));
-  zxv_export("MAY", zx(5));
-  zxv_export("JUNE", zx(6));
-  zxv_export("JULY", zx(7));
-  zxv_export("AUGUST", zx(8));
-  zxv_export("SEPTEMBER", zx(9));
-  zxv_export("OCTOBER", zx(10));
-  zxv_export("NOVEMBER", zx(11));
-  zxv_export("DECEMBER", zx(12));
+  zxv_export("MONDAY", zx_get(calendar_day_type, "MONDAY"));
+  zxv_export("TUESDAY", zx_get(calendar_day_type, "TUESDAY"));
+  zxv_export("WEDNESDAY", zx_get(calendar_day_type, "WEDNESDAY"));
+  zxv_export("THURSDAY", zx_get(calendar_day_type, "THURSDAY"));
+  zxv_export("FRIDAY", zx_get(calendar_day_type, "FRIDAY"));
+  zxv_export("SATURDAY", zx_get(calendar_day_type, "SATURDAY"));
+  zxv_export("SUNDAY", zx_get(calendar_day_type, "SUNDAY"));
+  zxv_export("JANUARY", zx_get(calendar_month_type, "JANUARY"));
+  zxv_export("FEBRUARY", zx_get(calendar_month_type, "FEBRUARY"));
+  zxv_export("MARCH", zx_get(calendar_month_type, "MARCH"));
+  zxv_export("APRIL", zx_get(calendar_month_type, "APRIL"));
+  zxv_export("MAY", zx_get(calendar_month_type, "MAY"));
+  zxv_export("JUNE", zx_get(calendar_month_type, "JUNE"));
+  zxv_export("JULY", zx_get(calendar_month_type, "JULY"));
+  zxv_export("AUGUST", zx_get(calendar_month_type, "AUGUST"));
+  zxv_export("SEPTEMBER", zx_get(calendar_month_type, "SEPTEMBER"));
+  zxv_export("OCTOBER", zx_get(calendar_month_type, "OCTOBER"));
+  zxv_export("NOVEMBER", zx_get(calendar_month_type, "NOVEMBER"));
+  zxv_export("DECEMBER", zx_get(calendar_month_type, "DECEMBER"));
   zxv_export("firstweekday", zxv_bind(week_start, zx_bool(0)));
   zxv_export("setfirstweekday", zxv_bind(week_start, zx_bool(1)));
   zxv_export("timegm", zxv_bind(timegm, zxv_null()));

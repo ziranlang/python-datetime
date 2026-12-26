@@ -76,7 +76,14 @@ static Value weekday_cell(Value cal, int wd, int width) {
   if (width >= 9) {
     return centered(zx_get(zx_get(cal, "$days"), wd), width);
   }
-  return centered(zxv_units(short_name, 0, width < 3 ? width : 3), width);
+  /* TextCalendar centers the Python slice name[:width]. */
+  int length = (int)zx_length(short_name);
+  int end = width < 0 ? length + width : width;
+  return centered(zxv_units(short_name, 0,
+                            end < 0        ? 0
+                            : end > length ? length
+                                           : end),
+                  width);
 }
 
 static Value week_line(Value cal, Value week, int width) {

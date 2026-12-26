@@ -4,12 +4,15 @@
  * tuples carry the actual adjacent month across a year boundary. */
 enum Cell { DAYS, PAIRS, TRIPLES, QUADS, DATES };
 
+static int normalized_weekday(int day) {
+  return (day % 7 + 7) % 7;
+}
+
 static int week_base(Value cal) {
   if (py_absent(cal)) {
     return first_weekday;
   }
-  int day = (int)zx_number(zx_get(cal, "firstweekday"));
-  return (day % 7 + 7) % 7;
+  return (int)zx_number(zx_get(cal, "firstweekday"));
 }
 
 static Value month_grid(int year, int month, int base, int form, int flat) {
@@ -104,7 +107,7 @@ static Value calendar_grid(Value ctx, Value args) {
   }
   if (op == 1) {
     int day = cal_int(args, 0, "firstweekday", 0);
-    zx_set(cal, "firstweekday", (day % 7 + 7) % 7);
+    zx_set(cal, "firstweekday", normalized_weekday(day));
     return zxv_null();
   }
   if (op == 2) {
