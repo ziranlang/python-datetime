@@ -846,11 +846,11 @@ static zx_value dt_repr(zx_value self, zx_value args) {
   int us = (int)zxv_as_number(zxv_get(self, zxv_string("microsecond")));
   char buf[112];
   if (us) {
-    snprintf(buf, sizeof(buf), "datetime.datetime(%d, %d, %d, %d, %d, %d, %d)", y, m,
-             d, hh, mm, ss, us);
+    snprintf(buf, sizeof(buf), "datetime.datetime(%d, %d, %d, %d, %d, %d, %d)", y, m, d,
+             hh, mm, ss, us);
   } else if (ss) {
-    snprintf(buf, sizeof(buf), "datetime.datetime(%d, %d, %d, %d, %d, %d)", y, m, d,
-             hh, mm, ss);
+    snprintf(buf, sizeof(buf), "datetime.datetime(%d, %d, %d, %d, %d, %d)", y, m, d, hh,
+             mm, ss);
   } else if (mm || hh) {
     snprintf(buf, sizeof(buf), "datetime.datetime(%d, %d, %d, %d, %d)", y, m, d, hh,
              mm);
@@ -1326,21 +1326,55 @@ static Value tz_fromutc(Value self, Value args) {
   if (!zx_equal(zx_get(t, "tzinfo"), self)) {
     py_throw("ValueError", "fromutc requires matching tzinfo");
   }
-  return epoch_us_to_dt(dt_to_epoch_us(t) + td_total_us(zx_get(self, "_offset")), self);
+  if (zx_truth(zx_get(self, "_tz"))) {
+    return epoch_us_to_dt(dt_to_epoch_us(t) + td_total_us(zx_get(self, "_offset")),
+                          self);
+  }
+  // Resolve standard time first, then re-evaluate DST at the shifted date.
+  Value offset = zxv_call1(zx_get(self, "utcoffset"), t);
+  if (py_absent(offset)) {
+    py_throw("ValueError", "fromutc() requires a non-None utcoffset() result");
+  }
+  Value dst = zxv_call1(zx_get(self, "dst"), t);
+  if (py_absent(dst)) {
+    py_throw("ValueError", "fromutc() requires a non-None dst() result");
+  }
+  long long standard = td_total_us(offset) - td_total_us(dst);
+  if (standard != 0) {
+    t = epoch_us_to_dt(dt_to_epoch_us(t) + standard, self);
+    dst = zxv_call1(zx_get(self, "dst"), t);
+    if (py_absent(dst)) {
+      py_throw("ValueError",
+               "fromutc(): dt.dst gave inconsistent results; cannot convert");
+    }
+  }
+  return epoch_us_to_dt(dt_to_epoch_us(t) + td_total_us(dst), self);
 }
 
 static Value zone_dst(Value self, Value args) {
+  (void)self;
   (void)args;
-  if (!zx_truth(zx_get(self, "_tz"))) {
-    py_throw("NotImplementedError", "tzinfo subclass must implement dst");
-  }
+  return zx_null();
+}
+
+static Value abstract_zone_method(Value message, Value args) {
+  (void)args;
+  py_throw_val("NotImplementedError", message);
   return zx_null();
 }
 
 static Value civil_timezone(Value ctx, Value args) {
   (void)args;
   Value obj = zx_props("$type", zx_get(ctx, "type"));
-  zx_set(obj, "dst", zxv_bind(zone_dst, obj));
+  zx_set(obj, "dst",
+         zxv_bind(abstract_zone_method, zx("a tzinfo subclass must implement dst()")));
+  zx_set(obj, "utcoffset",
+         zxv_bind(abstract_zone_method,
+                  zx("a tzinfo subclass must implement utcoffset()")));
+  zx_set(
+      obj, "tzname",
+      zxv_bind(abstract_zone_method, zx("a tzinfo subclass must implement tzname()")));
+  zx_set(obj, "fromutc", zxv_bind(tz_fromutc, obj));
   return obj;
 }
 
