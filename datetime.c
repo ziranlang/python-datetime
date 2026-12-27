@@ -1,4 +1,5 @@
 #include "../python/py_common.h"
+#include "../python/py_warnings.h"
 #include "../python/py_members.h"
 #include "../python/py_text.h"
 #include <zx.h>
@@ -1237,6 +1238,21 @@ static zx_value dt_now(zx_value ctx, zx_value args) {
   return dt_fromtimestamp(ctx, zxv_list(zxv_number(zxv_now() / 1000.0), tz));
 }
 
+static Value dt_utcnow(Value ctx, Value args) {
+  py_deprecated("datetime.datetime.utcnow() is deprecated and scheduled for removal "
+                "in a future version. Use timezone-aware objects to represent "
+                "datetimes in UTC: datetime.datetime.now(datetime.UTC).");
+  return dt_now(ctx, args);
+}
+
+static Value dt_utcfromtimestamp(Value ctx, Value args) {
+  py_deprecated("datetime.datetime.utcfromtimestamp() is deprecated and scheduled "
+                "for removal in a future version. Use timezone-aware objects to "
+                "represent datetimes in UTC: "
+                "datetime.datetime.fromtimestamp(timestamp, datetime.UTC).");
+  return dt_fromtimestamp(ctx, args);
+}
+
 static zx_value dt_fromisoformat(zx_value ctx, zx_value args) {
   (void)ctx;
   size_t len = 0;
@@ -1635,8 +1651,8 @@ static void zx_module_init(void) {
         delta_fn = zxv_bind(timedelta_ctor, zx_undefined());
   zx_set(time_fn, "fromisoformat", zxv_bind(time_parse, zx_undefined()));
   zx_set(dt_fn, "fromordinal", zxv_bind(dt_ordinal, zx_undefined()));
-  zx_set(dt_fn, "utcfromtimestamp", zxv_bind(dt_fromtimestamp, zx_undefined()));
-  zx_set(dt_fn, "utcnow", zxv_bind(dt_now, zx_undefined()));
+  zx_set(dt_fn, "utcfromtimestamp", zxv_bind(dt_utcfromtimestamp, zx_undefined()));
+  zx_set(dt_fn, "utcnow", zxv_bind(dt_utcnow, zx_undefined()));
   zx_set(dt_fn, "fromisocalendar", zxv_bind(from_week, zx_bool(1)));
   zx_set(d_fn, "fromisocalendar", zxv_bind(from_week, zx_bool(0)));
   zx_set(d_fn, "min", make_date(1, 1, 1));
