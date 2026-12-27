@@ -1,7 +1,9 @@
 #include "../python/py_common.h"
+#include "../python/py_members.h"
 #include "../python/py_text.h"
 #include <zx.h>
 
+static Value date_class, datetime_class;
 static Value tz_fromutc(Value self, Value args);
 static Value zone_dst(Value self, Value args);
 static Value civil_timezone(Value ctx, Value args);
@@ -679,6 +681,7 @@ static zx_value make_date(int y, int m, int d) {
   check_date(y, m, d);
   zx_value obj = zxv_record("_date", zxv_boolean(1), "year", zxv_number(y), "month",
                             zxv_number(m), "day", zxv_number(d));
+  zx_set(obj, "$type", date_class);
   zx_set(obj, "ctime", zxv_bind(civil_ctime, obj));
   zx_set(obj, "timetuple", zxv_bind(civil_tuple, obj));
   zxv_set(obj, zxv_string("isoformat"), zxv_bind(date_isoformat, obj));
@@ -1163,6 +1166,7 @@ static zx_value make_datetime(int y, int m, int d, int hh, int mm, int ss, int u
                  "month", zxv_number(m), "day", zxv_number(d), "hour", zxv_number(hh),
                  "minute", zxv_number(mm), "second", zxv_number(ss), "microsecond",
                  zxv_number(us), "tzinfo", tz);
+  zx_set(obj, "$type", datetime_class);
   zx_set(obj, "ctime", zxv_bind(civil_ctime, obj));
   zx_set(obj, "timetuple", zxv_bind(civil_tuple, obj));
   zx_set(obj, "fold", 0);
@@ -1597,6 +1601,27 @@ static void zx_module_init(void) {
           zxv_bind(date_fromisoformat, zxv_undefined()));
 
   zx_value dt_fn = zxv_bind(dt_ctor, zxv_undefined());
+  datetime_class = dt_fn;
+  zx_set(dt_fn, "__name__", "datetime");
+  zx_set(dt_fn, "__module__", "datetime");
+  zx_set(dt_fn, "__base__", d_fn);
+  static const char *const methods[] = {
+      "astimezone", "ctime",        "date",    "dst",       "isocalendar",
+      "isoformat",  "isoweekday",   "replace", "strftime",  "time",
+      "timestamp",  "timetuple",    "timetz",  "toordinal", "tzname",
+      "utcoffset",  "utctimetuple", "weekday", NULL};
+  static const char *const civil_fields[] = {"year", "month", "day", NULL};
+  static const char *const fields[] = {"hour",   "minute", "second", "microsecond",
+                                       "tzinfo", "fold",   NULL};
+  static const char *const no_methods[] = {NULL};
+  date_class = d_fn;
+  zx_set(d_fn, "__name__", "date");
+  zx_set(d_fn, "__module__", "datetime");
+  py_class_members(d_fn, no_methods, civil_fields);
+  py_class_members(dt_fn, methods, fields);
+  for (size_t i = 0; civil_fields[i]; ++i) {
+    zx_set(dt_fn, civil_fields[i], zx_get(d_fn, civil_fields[i]));
+  }
   zxv_set(dt_fn, zxv_string("now"), zxv_bind(dt_now, zxv_undefined()));
   zxv_set(dt_fn, zxv_string("today"), zxv_bind(dt_now, zxv_undefined()));
   zxv_set(dt_fn, zxv_string("fromtimestamp"),
