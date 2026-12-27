@@ -38,7 +38,12 @@ static Value zone_method(Value ctx, Value args) {
   if (zx_equal(op, "tzname")) {
     return zx_get(type, "name");
   }
-  return delta(field(type, zx_equal(op, "dst") ? "dst" : "offset"));
+  Value result = delta(field(type, zx_equal(op, "dst") ? "dst" : "offset"));
+  Value factory = py_numeric_factory(z);
+  if (!py_absent(factory)) {
+    zx_set(result, "$float", factory);
+  }
+  return result;
 }
 
 static void zoneinfo_load(Value z, Value data) {

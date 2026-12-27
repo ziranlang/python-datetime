@@ -2,7 +2,7 @@
 #include <zx.h>
 #include "zoneinfo_tzif.h"
 
-static Value cache, zone_class, missing_class;
+static Value missing_class;
 
 static Value delta(int seconds) {
   return zxv_call2(zxv_import("./datetime.c", "timedelta"), zx(0), zx(seconds));
@@ -21,7 +21,9 @@ static Value missing(Value ctx, Value args) {
                   py_tuple_from_array(args), "message", zx_get(args, 0));
 }
 
-static Value make_zone(Value mode, Value args) {
+static Value make_zone(Value binding, Value args) {
+  Value state = zx_get(binding, 0), mode = zx_get(binding, 1);
+  Value cache = zx_get(state, "cache"), zone_class = zx_get(state, "type");
   Value kw;
   size_t n = py_split_args(args, &kw);
   int file = zx_equal(mode, "file"), cached = zx_equal(mode, "cache");
@@ -68,6 +70,10 @@ static Value make_zone(Value mode, Value args) {
     }
   }
   Value z = zx_props("key", key, "$type", zone_class);
+  Value factory = py_numeric_factory(state);
+  if (!py_absent(factory)) {
+    zx_set(z, "$float", factory);
+  }
   zoneinfo_load(z, data);
   Value repr = py_absent(key) ? zx("zoneinfo.ZoneInfo.from_file(...)")
                               : zx_join("zoneinfo.ZoneInfo(key='", key, "')");
@@ -79,8 +85,7 @@ static Value make_zone(Value mode, Value args) {
   return z;
 }
 
-static Value clear_cache(Value ctx, Value args) {
-  (void)ctx;
+static Value clear_cache(Value state, Value args) {
   Value kw;
   size_t n = py_split_args(args, &kw);
   if (n) {
@@ -90,8 +95,9 @@ static Value clear_cache(Value ctx, Value args) {
   py_validate_keywords(kw, 0, &only, 1);
   Value keys = py_absent(kw) ? zx_null() : zx_get(kw, "only_keys");
   if (py_absent(keys)) {
-    cache = zx_object();
+    zx_set(state, "cache", zx_object());
   } else {
+    Value cache = zx_get(state, "cache");
     keys = py_to_array(keys);
     for (int i = 0; i < zx_length(keys); i++) {
       zxv_set(cache, zx_get(keys, i), zx_undefined());
@@ -100,16 +106,29 @@ static Value clear_cache(Value ctx, Value args) {
   return zx_null();
 }
 
-static void zx_module_init(void) {
-  cache = zx_object();
-  zone_class = zxv_bind(make_zone, zx("cache"));
+/* The Python binding and ordinary typed consumers have separate caches.
+ * Reusing a zone must also preserve its constructor and number representation. */
+static Value zone_constructor(Value factory) {
+  Value state = zx_props("cache", zx_object(), "$float", factory);
+  Value zone_class = zxv_bind(make_zone, zx_list(state, "cache"));
+  zx_set(state, "type", zone_class);
   zx_set(zone_class, "__name__", "ZoneInfo");
   zx_set(zone_class, "__module__", "zoneinfo");
   zx_set(zone_class, "__base__", zxv_import("./datetime.c", "tzinfo"));
-  zx_set(zone_class, "clear_cache", zxv_bind(clear_cache, zx_null()));
-  zx_set(zone_class, "no_cache", zxv_bind(make_zone, zx("new")));
-  zx_set(zone_class, "from_file", zxv_bind(make_zone, zx("file")));
-  zxv_export("ZoneInfo", zone_class);
+  zx_set(zone_class, "clear_cache", zxv_bind(clear_cache, state));
+  zx_set(zone_class, "no_cache", zxv_bind(make_zone, zx_list(state, "new")));
+  zx_set(zone_class, "from_file", zxv_bind(make_zone, zx_list(state, "file")));
+  return zone_class;
+}
+
+static Value python_numeric(Value unused, Value args) {
+  (void)unused;
+  return zx_props("ZoneInfo", zone_constructor(zx_get(args, 0)));
+}
+
+static void zx_module_init(void) {
+  zxv_export("ZoneInfo", zone_constructor(zx_undefined()));
+  zxv_export("_python_numeric", zxv_bind(python_numeric, zx_undefined()));
   missing_class = zxv_bind(missing, zx_null());
   zx_set(missing_class, "__module__", "zoneinfo");
   zx_set(missing_class, "kind", "ZoneInfoNotFoundError");
