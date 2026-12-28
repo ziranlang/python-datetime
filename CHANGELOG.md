@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Unary plus, negation and `abs()` preserve `timedelta` fields across the full day range and report overflow for `-timedelta.max`.
 - ZoneInfo offsets retain Python float results for total_seconds() and timedelta arithmetic.
 - `utcnow()` and `utcfromtimestamp()` issue the Python 3.13 deprecation warnings.
 - Pendulum supports date navigation, time zones, intervals, clock travel and localized date formatting in English, French and Spanish.

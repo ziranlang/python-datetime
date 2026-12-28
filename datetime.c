@@ -119,6 +119,47 @@ static zx_value td_total_seconds(zx_value self, zx_value args) {
                             zx_number(zx_get(self, "microseconds")) / 1000000.0);
 }
 
+/* Work on normalized fields. The full Python day range cannot be stored
+ * as a single signed 64-bit count of microseconds. */
+static Value td_signed(Value self, int negate) {
+  long long days = (long long)zx_number(zx_get(self, "days"));
+  long long secs = (long long)zx_number(zx_get(self, "seconds"));
+  long long us = (long long)zx_number(zx_get(self, "microseconds"));
+  if (!days && !secs && !us) {
+    return self;
+  }
+  if (negate) {
+    days = -days;
+    if (secs || us) {
+      days--;
+      secs = 86400 - secs;
+      if (us) {
+        secs--;
+        us = 1000000 - us;
+      }
+    }
+    if (days < -999999999) {
+      py_throw("OverflowError", "days=-1000000000; must have magnitude <= 999999999");
+    }
+  }
+  return numeric_delta(self, make_delta(days, secs, us));
+}
+
+static Value td_neg(Value self, Value args) {
+  (void)args;
+  return td_signed(self, 1);
+}
+
+static Value td_pos(Value self, Value args) {
+  (void)args;
+  return td_signed(self, 0);
+}
+
+static Value td_abs(Value self, Value args) {
+  (void)args;
+  return td_signed(self, zx_number(zx_get(self, "days")) < 0);
+}
+
 static zx_value td_add(zx_value self, zx_value args) {
   zx_value other = zxv_get(args, zxv_number(0));
   if (!py_absent(zxv_get(other, zxv_string("_td")))) {
@@ -275,6 +316,9 @@ static Value make_delta(long long days, long long secs, long long us) {
       zxv_record("_td", zxv_boolean(1), "days", zxv_number((double)days), "seconds",
                  zxv_number((double)secs), "microseconds", zxv_number((double)us));
   zxv_set(obj, zxv_string("total_seconds"), zxv_bind(td_total_seconds, obj));
+  zx_set(obj, "__neg__", zxv_bind(td_neg, obj));
+  zx_set(obj, "__pos__", zxv_bind(td_pos, obj));
+  zx_set(obj, "__abs__", zxv_bind(td_abs, obj));
   zxv_set(obj, zxv_string("__add__"), zxv_bind(td_add, obj));
   zxv_set(obj, zxv_string("__radd__"), zxv_bind(td_add, obj));
   zxv_set(obj, zxv_string("__sub__"), zxv_bind(td_sub, obj));
