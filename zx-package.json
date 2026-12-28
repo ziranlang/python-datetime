@@ -5,7 +5,7 @@
   "description": "Python interfaces for calendar, datetime and zoneinfo.",
   "dependencies": {
     "ziran/python": "5c8a8347c4ae8023b253a145ec48c62222b0dcbb",
-    "ziran/python-codecs": "a2e67de3151f7534de456c4ab616f2d3bae9b167",
+    "ziran/python-codecs": "6d02be29edc4c7f133779d76f91b15692f405837",
     "ziran/time": "4e39c89c69c6e43076ed15f45078de96122a8921"
   },
   "entries": {
