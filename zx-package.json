@@ -4,8 +4,8 @@
   "license": "BSD-3-Clause",
   "description": "Python interfaces for calendar, datetime and zoneinfo.",
   "dependencies": {
-    "ziran/python": "564cbcd8038f7dacf4e14deb8efc9c53e8feb9e8",
-    "ziran/python-codecs": "982b3c540e0cce18a419da708a5620172b7a8661",
+    "ziran/python": "c932999fd12d0a5e6d9cc482e190bf5a9cf311c1",
+    "ziran/python-codecs": "9088da288f2bab612d1f5454b9dfb0760e46195f",
     "ziran/time": "4ec713765241f0707c09caf5c32ff6ae7430eeaf"
   },
   "entries": {
